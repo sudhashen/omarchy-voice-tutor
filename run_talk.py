@@ -12,6 +12,7 @@ overlay disappears whenever this process is gone.
 Modes (TALK_MODE): ptt (default, Right Ctrl tap-to-talk) | over (say "over").
 Headphones: MIC_MODE=headphones enables voice barge-in via echo cancellation.
 """
+import json
 import os
 import shutil
 import signal
@@ -135,6 +136,36 @@ def cleanup():
         pass
 
 
+def has_mic_stream(pid):
+    """True if process `pid` has an open microphone stream in PipeWire; None if unknown."""
+    try:
+        def pj(kind):
+            out = subprocess.run(["pactl", "-f", "json", "list", kind],
+                                 capture_output=True, text=True, timeout=5).stdout
+            return json.loads(out or "[]")
+        pids = {str(c["index"]): c["properties"].get("application.process.id") for c in pj("clients")}
+        return any(pids.get(str(o.get("client"))) == str(pid) for o in pj("source-outputs"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def audio_watchdog(p, ready_evt):
+    """A microphone unplugged mid-session (USB receiver dropping out) silently kills the
+    client's audio while the process lives on. Notice, and end the client so main()
+    starts a fresh one on whatever microphone is now the default."""
+    ready_evt.wait()
+    misses = 0
+    while p.poll() is None and not stopping.is_set():
+        time.sleep(3)
+        ok = has_mic_stream(p.pid)
+        misses = misses + 1 if ok is False else 0
+        if misses >= 2:
+            print("(microphone lost - reconnecting audio)", flush=True)
+            write_state("loading")
+            p.terminate()
+            return
+
+
 def _stop(*_):
     raise KeyboardInterrupt
 
@@ -154,8 +185,27 @@ def main():
         os.path.join(HERE, ".venv/bin/speech-to-speech"), "talk",
         "--url", URL, *MIC_MODE, "--log-transcripts", "--verbose",
     ]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     log = open(os.path.join(HERE, "talk.log"), "w")
+    try:
+        while not stopping.is_set():
+            run_client(cmd, env, log)
+            if stopping.is_set():
+                break
+            time.sleep(2)  # client ended (e.g. microphone lost): start a fresh one
+    except KeyboardInterrupt:
+        pass
+    finally:
+        with state_lock:
+            stopping.set()
+        cleanup()
+
+
+def run_client(cmd, env, log):
+    """Run one talk client until it exits; returns so main() can restart it."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
+    ready_evt = threading.Event()
+    threading.Thread(target=audio_watchdog, args=(p, ready_evt), daemon=True).start()
+
     ready = False
     completed = False   # reply fully generated
     playing = False     # speaker currently playing tutor audio
@@ -168,6 +218,7 @@ def main():
                 print(s, flush=True)
             if not ready and ("session.updated" in s or ("Ready" in s and "start speaking" in s)):
                 ready = True
+                ready_evt.set()
                 hint = "tap Right Ctrl to talk" if TALK_MODE == "ptt" else "speak after the beep, end with 'over'"
                 print(f"🎤 Ready - {hint}.", flush=True)
                 write_state("ready")
@@ -215,13 +266,13 @@ def main():
                 completed = False
                 if state[0] == "speaking":
                     write_state("ready")
-    except KeyboardInterrupt:
-        pass
     finally:
-        with state_lock:
-            stopping.set()
-        p.terminate()
-        cleanup()
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
 
 
 if __name__ == "__main__":
