@@ -6,6 +6,12 @@ Ask it to **teach** you ("teach me how to move windows between workspaces") and 
 
 I built this while learning Linux and AI on a spare laptop. It's a personal project, tested on one machine; expect rough edges.
 
+## Screenshots
+
+| Status badge (bottom of screen) | Approval card | Risky action: key press required |
+|---|---|---|
+| ![Ready badge](docs/ready.png) | ![Approval card](docs/approval.png) | ![Danger approval card](docs/danger.png) |
+
 ## Features
 
 - **Push-to-talk:** tap Right Ctrl to talk, tap again to send. An on-screen badge shows listening / thinking / speaking; no badge means it's off.
