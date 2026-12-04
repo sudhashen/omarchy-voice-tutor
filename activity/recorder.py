@@ -174,6 +174,7 @@ def input_devices():
 
 def watch_input():
     held = set()
+    last_note = None  # only log device changes, not every 30s rescan
     while True:
         keyboards, pointers = input_devices()
         fds = {}
@@ -188,8 +189,11 @@ def watch_input():
             write({"k": "note", "msg": "no access to keyboard/mouse devices (add user to 'input' group)"})
             time.sleep(300)
             continue
-        write({"k": "note", "msg": f"capturing {sum(fds.values())} keyboard(s), "
-                                    f"{len(fds) - sum(fds.values())} pointer(s)"})
+        note = (f"capturing {sum(fds.values())} keyboard(s), "
+                f"{len(fds) - sum(fds.values())} pointer(s)")
+        if note != last_note:
+            write({"k": "note", "msg": note})
+            last_note = note
         rescan_at = time.time() + 30
         try:
             while time.time() < rescan_at:
