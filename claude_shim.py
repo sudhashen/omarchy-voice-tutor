@@ -29,9 +29,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK_DIR = os.environ.get("VOICE_CWD") or os.path.expanduser("~/claude")
 PROJECT_DIR = os.path.join(os.path.expanduser("~/.claude/projects"), WORK_DIR.replace("/", "-"))
 MEMORY_DIR = os.path.join(PROJECT_DIR, "memory")
+CHEATSHEET = os.path.expanduser("~/.local/share/cheatsheet/cheatsheet.txt")  # workspace 5 widget
 os.makedirs(MEMORY_DIR, exist_ok=True)
 PROMPT = (open(os.path.join(HERE, "voice_prompt.md")).read()
-          .replace("{MEMORY_DIR}", MEMORY_DIR).replace("{TRANSCRIPTS}", PROJECT_DIR)
+          .replace("{MEMORY_DIR}", MEMORY_DIR).replace("{CHEATSHEET}", CHEATSHEET).replace("{TRANSCRIPTS}", PROJECT_DIR)
           .replace("{TUTOR_DIR}", HERE))
 RUN_DIR = os.environ.get("VOICE_RUN_DIR") or os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "voice-tutor")
 APPROVAL_REQ = os.path.join(RUN_DIR, "approval.json")
@@ -80,6 +81,8 @@ CMD = [
     "--allowedTools", "Read", "Grep", "Glob", "WebSearch",
     # Saving memory notes never needs an approval card (memory folder only).
     f"Edit(/{MEMORY_DIR}/**)", f"Write(/{MEMORY_DIR}/**)",
+    # ...and neither does adding what they learned to the cheat sheet widget.
+    f"Edit(/{CHEATSHEET})", f"Read(/{CHEATSHEET})",
     # Read-only commands never need approval (a search must not block the conversation).
     "Bash(ls:*)", "Bash(pwd)", "Bash(which:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)",
     "Bash(grep:*)", "Bash(rg:*)", "Bash(wc:*)", "Bash(file:*)", "Bash(stat:*)", "Bash(du:*)",

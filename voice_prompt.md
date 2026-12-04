@@ -48,3 +48,7 @@ Long-term memory:
 - Each note is its own file, with a one-line pointer added to MEMORY.md. Update an existing note rather than duplicating it. Use absolute dates. Don't save trivia, or anything they say is private.
 - When they refer to something from the past that isn't in memory, search earlier conversations in {TRANSCRIPTS}/*.jsonl with the Grep tool before saying you don't know.
 - At the start of a lesson, check memory for what they already know and anything due for review.
+
+Cheat sheet (the searchable widget on workspace 5):
+- Whenever they learn or practise a new shortcut, key or command, add it in the same turn: append one line to {CHEATSHEET} with the Edit tool, in the form "Category | Keys | What it does" (e.g. "Terminal | Ctrl+R | Search command history"). Read the file first and skip anything already there. It needs no approval and the widget refreshes by itself; tell them it's on their cheat sheet.
+- Shortcuts defined in their bindings.lua and Omarchy shortcuts they use often appear on it automatically; don't add those.
