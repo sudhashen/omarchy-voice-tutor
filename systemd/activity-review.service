@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily Claude review of computer activity
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/share/mise/command-wrappers/bin:%h/.local/share/mise/shims:%h/.local/bin:/usr/share/omarchy/bin:/usr/local/bin:/usr/bin
+ExecStart=/usr/bin/python3 %h/claude/tutor/activity/review.py

@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""OpenAI-compatible /v1/chat/completions shim backed by a persistent `claude` CLI process.
+
+Uses your logged-in Claude Code (Max plan) - no API key. One long-lived claude
+process keeps the lesson in memory, so only the newest user message is forwarded.
+
+Robustness: a reader thread feeds a queue; interrupted (barge-in) turns are
+tracked and skipped; a stuck/dead process is restarted with the lesson history
+re-seeded, and requests never block forever.
+"""
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(os.environ.get("SHIM_PORT", "8080"))
+MODEL = os.environ.get("TUTOR_MODEL", "sonnet")
+FIRST_TOKEN_TIMEOUT = float(os.environ.get("FIRST_TOKEN_TIMEOUT", "40"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+# One companion that teaches or acts depending on what is asked (no modes to pick).
+# Claude Code keeps memory and transcripts per working folder; ~/claude is shared with the
+# user's terminal Claude Code. (VOICE_CWD lets tests use a throwaway folder.)
+WORK_DIR = os.environ.get("VOICE_CWD") or os.path.expanduser("~/claude")
+PROJECT_DIR = os.path.join(os.path.expanduser("~/.claude/projects"), WORK_DIR.replace("/", "-"))
+MEMORY_DIR = os.path.join(PROJECT_DIR, "memory")
+os.makedirs(MEMORY_DIR, exist_ok=True)
+PROMPT = (open(os.path.join(HERE, "voice_prompt.md")).read()
+          .replace("{MEMORY_DIR}", MEMORY_DIR).replace("{TRANSCRIPTS}", PROJECT_DIR)
+          .replace("{TUTOR_DIR}", HERE))
+RUN_DIR = os.environ.get("VOICE_RUN_DIR") or os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "voice-tutor")
+APPROVAL_REQ = os.path.join(RUN_DIR, "approval.json")
+APPROVAL_DEC = os.path.join(RUN_DIR, "approval.decision")
+# Per-run copy (in RUN_DIR), so separate bridges never overwrite each other's approval wiring.
+os.makedirs(RUN_DIR, exist_ok=True)
+MCP_CONFIG = os.path.join(RUN_DIR, "mcp_approval.json")
+with open(MCP_CONFIG, "w") as _f:
+    json.dump({"mcpServers": {"voice": {"command": sys.executable,
+                                         "args": [os.path.join(HERE, "approval_mcp.py")],
+                                         "env": {"XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/tmp"),
+                                                 "VOICE_RUN_DIR": RUN_DIR}}}}, _f)
+
+
+def bindings_summary():
+    """The learner's complete, resolved key bindings (user overrides + Omarchy defaults,
+    including ones generated in loops such as workspace keys), from Omarchy itself.
+    Built at start-up so Claude never searches config files for them."""
+    try:
+        out = subprocess.run(["omarchy", "menu", "keybindings", "--print"],
+                             capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    lines = [re.sub(r"\s{2,}", " ", l).strip() for l in out.splitlines() if l.strip()]
+    return "\n".join(lines)
+
+
+BINDINGS = bindings_summary()
+if BINDINGS:
+    PROMPT += ("\n\n## The user's complete key bindings (from `omarchy menu keybindings --print` at start-up)\n"
+               "This list is complete and current. Answer binding questions from it; never search files for bindings.\n\n"
+               + BINDINGS)
+
+CMD = [
+    "claude", "-p",
+    "--input-format", "stream-json",
+    "--output-format", "stream-json",
+    "--include-partial-messages",
+    "--verbose",
+    "--model", MODEL,
+    "--system-prompt", PROMPT,
+    # --tools (not --allowedTools) removes every other tool and MCP definition from the
+    # context: measured 22.9k -> 4.0k tokens per turn.
+    "--tools", "Read,Grep,Glob,Bash,Edit,Write,WebFetch,WebSearch",
+    # Harmless look-only actions run without asking...
+    "--allowedTools", "Read", "Grep", "Glob", "WebSearch",
+    # Saving memory notes never needs an approval card (memory folder only).
+    f"Edit(/{MEMORY_DIR}/**)", f"Write(/{MEMORY_DIR}/**)",
+    # Read-only commands never need approval (a search must not block the conversation).
+    "Bash(ls:*)", "Bash(pwd)", "Bash(which:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)",
+    "Bash(grep:*)", "Bash(rg:*)", "Bash(wc:*)", "Bash(file:*)", "Bash(stat:*)", "Bash(du:*)",
+    "Bash(df:*)", "Bash(uname:*)", "Bash(date)", "Bash(whoami)", "Bash(ps:*)", "Bash(free:*)",
+    "Bash(hyprctl clients:*)", "Bash(hyprctl activewindow:*)", "Bash(hyprctl monitors:*)",
+    "Bash(hyprctl workspaces:*)", "Bash(hyprctl version)", "Bash(omarchy version)",
+    "Bash(omarchy menu keybindings --print)", "Bash(pacman -Q:*)", "Bash(systemctl --user status:*)",
+    f"Bash(python3 {HERE}/activity/summarize.py:*)",  # read-only activity report
+    # ...everything else is put to the user through the overlay / voice.
+    "--strict-mcp-config", "--mcp-config", MCP_CONFIG,
+    "--permission-prompt-tool", "mcp__voice__approve",
+    # Sessions are saved as normal Claude Code transcripts (searchable history of every
+    # conversation, command and file change); kept per cleanupPeriodDays in settings.
+]
+
+lock = threading.Lock()
+suspended = None       # a reply paused by a hang-up, kept so an approval answer can resume it
+proc = None
+events = None          # queue of parsed stdout events for the current proc
+pending_results = 0    # turns sent whose "result" has not been consumed yet
+history = []           # [(user, assistant)] kept so a restart can re-seed context
+needs_seed = False
+interrupt_note = ""   # tells claude how much of an interrupted reply the learner heard
+
+
+def log(*a):
+    print("[shim]", *a, file=sys.stderr, flush=True)
+
+
+# --- token usage logging ----------------------------------------------------------
+# One JSON line per Claude turn in usage.jsonl, plus a running session total in the
+# log. cost_usd is the API list-price equivalent: a yardstick, not a Max-plan charge.
+USAGE_FILE = os.environ.get("VOICE_USAGE_FILE") or os.path.join(HERE, "usage.jsonl")
+SESSION_ID = time.strftime("%Y%m%d-%H%M%S")
+session_totals = {"turns": 0, "input": 0, "output": 0, "cache_write": 0, "cache_read": 0, "cost_usd": 0.0}
+_last_cum_cost = 0.0  # result.total_cost_usd may be cumulative for the process; track deltas
+
+
+def record_usage(ev, utterance=""):
+    global _last_cum_cost
+    u = ev.get("usage") or {}
+    turn = {
+        "input": u.get("input_tokens", 0) or 0,
+        "output": u.get("output_tokens", 0) or 0,
+        "cache_write": u.get("cache_creation_input_tokens", 0) or 0,
+        "cache_read": u.get("cache_read_input_tokens", 0) or 0,
+    }
+    cum = float(ev.get("total_cost_usd") or 0.0)
+    cost = cum - _last_cum_cost if cum >= _last_cum_cost else cum  # reset after a restart
+    _last_cum_cost = cum
+    session_totals["turns"] += 1
+    for k, v in turn.items():
+        session_totals[k] += v
+    session_totals["cost_usd"] += cost
+    row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": SESSION_ID, "model": MODEL,
+           **turn, "cost_usd": round(cost, 5), "said": utterance[-120:]}
+    with open(USAGE_FILE, "a") as f:
+        f.write(json.dumps(row) + "\n")
+    st = session_totals
+    log(f"tokens this turn: out={turn['output']} in={turn['input']} cache_w={turn['cache_write']} "
+        f"cache_r={turn['cache_read']} (~${cost:.4f}) | session: {st['turns']} turns, "
+        f"out={st['output']:,} cache_r={st['cache_read']:,} cache_w={st['cache_write']:,} ~${st['cost_usd']:.3f}")
+
+
+def start_restart_cost_reset():
+    global _last_cum_cost
+    _last_cum_cost = 0.0
+
+
+# --- "over" turn-taking -------------------------------------------------------
+# With OVER_MODE on, speech is held until the learner ends with the word "over".
+# Fragments get a silent reply, so pausing to think never triggers the tutor.
+OVER_MODE = os.environ.get("OVER_MODE", "1") == "1"
+OVER_RE = re.compile(r"[\s,.;:!?-]*\bover(\s+and\s+out)?[\s.!?]*$", re.I)
+pending_speech = []
+
+
+def collect_turn(text):
+    """Return the full utterance once the learner says "over", else None."""
+    if not OVER_MODE:
+        return text
+    pending_speech.append(text.strip())
+    if not OVER_RE.search(text):
+        log(f"holding fragment (no 'over' yet): {text!r}")
+        return None
+    full = " ".join(pending_speech)
+    pending_speech.clear()
+    return OVER_RE.sub("", full).strip() or "(The learner said only 'over' - continue the lesson.)"
+
+
+# --- push-to-talk turn-taking -----------------------------------------------------
+# With VOICE_TUTOR_PTT_FILE set, a turn ends when the learner taps to send (the file
+# says "closed"). Pauses mid-turn split speech into several pieces; each request
+# waits while the mic is open, and only the newest one goes to Claude with every
+# piece joined, so a turn is always exactly one Claude call.
+PTT_FILE = os.environ.get("VOICE_TUTOR_PTT_FILE")
+if PTT_FILE:
+    OVER_MODE = False
+_ptt_lock = threading.Lock()
+_ptt_latest = [0]
+
+
+def mic_is_open():
+    try:
+        with open(PTT_FILE) as f:
+            return f.read().strip() == "open"
+    except OSError:
+        return False
+
+
+def collect_ptt_turn(text):
+    with _ptt_lock:
+        pending_speech.append(text.strip())
+        _ptt_latest[0] += 1
+        me = _ptt_latest[0]
+    while mic_is_open():
+        time.sleep(0.1)
+    time.sleep(0.15)  # let a final piece that is still being transcribed arrive
+    with _ptt_lock:
+        if _ptt_latest[0] != me:
+            return None
+        full = " ".join(p for p in pending_speech if p)
+        pending_speech.clear()
+    log(f"push-to-talk turn: {full!r}")
+    return OVER_RE.sub("", full).strip() or "(The learner tapped send without words - continue the lesson.)"
+
+
+# --- desktop activity from Hyprland ---------------------------------------------
+# Reads Hyprland's event socket so the tutor can check what the learner actually
+# did (window opened, workspace switched, menu shown). Records effects only:
+# no keystrokes and no window titles, so typed text and page titles never leave here.
+desktop_events = []
+desktop_lock = threading.Lock()
+
+
+def _describe(name, data):
+    p = data.split(",")
+    if name == "openwindow" and len(p) >= 3:
+        return f"opened a {p[2] or 'unknown'} window on workspace {p[1]}"
+    if name == "closewindow":
+        return "closed a window"
+    if name == "workspacev2" and len(p) >= 2:
+        return f"switched to workspace {p[1]}"
+    if name == "movewindowv2" and len(p) >= 3:
+        return f"moved a window to workspace {p[2]}"
+    if name == "openlayer":
+        return f"opened the {data} overlay (menu/launcher)"
+    if name == "closelayer":
+        return f"closed the {data} overlay"
+    if name == "fullscreen":
+        return "made a window fullscreen" if data == "1" else "left fullscreen"
+    if name == "changefloatingmode" and len(p) >= 2:
+        return "made a window floating" if p[1] == "1" else "made a window tiled"
+    if name == "activewindow" and p[0]:
+        return f"focused {p[0]}"
+    return None
+
+
+def _watch_desktop():
+    import socket
+    sock_path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "hypr",
+                             os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), ".socket2.sock")
+    while True:
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(sock_path)
+            log("watching desktop activity")
+            buf = b""
+            while True:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    name, _, data = line.decode(errors="replace").partition(">>")
+                    desc = _describe(name, data)
+                    if desc:
+                        with desktop_lock:
+                            if not desktop_events or desktop_events[-1][1] != desc:
+                                desktop_events.append((time.time(), desc))
+                            del desktop_events[:-40]
+        except OSError as e:
+            log(f"desktop watcher unavailable ({e}); retrying in 10s")
+        time.sleep(10)
+
+
+def take_desktop_activity():
+    """Activity since the last turn, oldest first, as one line for Claude."""
+    with desktop_lock:
+        items = list(desktop_events)
+        desktop_events.clear()
+    if not items:
+        return "(Desktop activity since your last reply: none.)\n"
+    t0 = items[0][0]
+    steps = "; ".join(f"+{t - t0:.0f}s {d}" for t, d in items[-15:])
+    return f"(Desktop activity since your last reply: {steps}.)\n"
+
+
+def _reader(p, q):
+    for line in p.stdout:
+        try:
+            q.put(json.loads(line))
+        except ValueError:
+            pass
+    q.put({"type": "__eof__"})
+
+
+def start():
+    global proc, events, pending_results, needs_seed
+    if proc is not None and proc.poll() is None:
+        proc.kill()
+    proc = subprocess.Popen(
+        CMD, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        # Run in ~/claude so voice and the terminal Claude Code share one project memory
+        # (~/.claude/projects/<folder>/memory). Tests can point this elsewhere.
+        text=True, bufsize=1, cwd=WORK_DIR,
+        # Approval requests wait on a human: give the MCP tool call up to 10 minutes.
+        env={**os.environ, "MCP_TOOL_TIMEOUT": "600000"},
+    )
+    events = queue.Queue()
+    threading.Thread(target=_reader, args=(proc, events), daemon=True).start()
+    pending_results = 0
+    start_restart_cost_reset()
+    needs_seed = bool(history)
+    log(f"claude started (model={MODEL}, reseed={needs_seed})")
+
+
+def _discard_stale():
+    """Skip output of an interrupted earlier turn; restart if it never finishes."""
+    global pending_results
+    deadline = time.time() + 6
+    while pending_results > 0:
+        try:
+            ev = events.get(timeout=max(0.1, deadline - time.time()))
+        except queue.Empty:
+            ev = None
+        if ev is None or ev.get("type") == "__eof__" or time.time() > deadline:
+            log("stale turn did not finish; restarting claude")
+            start()
+            return
+        if ev.get("type") == "result":
+            pending_results -= 1
+            record_usage(ev, utterance="(interrupted turn)")
+
+
+def ask(text):
+    """Yield text deltas for one user turn."""
+    global pending_results, needs_seed, interrupt_note
+    if proc is None or proc.poll() is not None:
+        start()
+    _discard_stale()
+
+    prompt = text
+    if interrupt_note:
+        prompt = interrupt_note + prompt
+        interrupt_note = ""
+    if needs_seed:
+        recap = "\n".join(f"Learner: {u}\nYou: {a}" for u, a in history[-8:])
+        prompt = f"(Lesson so far, for context only:\n{recap}\n)\n{prompt}"
+        needs_seed = False
+
+    log(f"to claude: {prompt[:220]!r}")
+    _set_working(True)  # tells the overlay/watchdog: words received, Claude is on it
+    proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n")
+    proc.stdin.flush()
+    pending_results += 1
+
+    spoken = []
+    finished = False
+    got_delta = False
+    t0 = time.time()
+    last_activity = time.time()
+    try:
+        while True:
+            limit = FIRST_TOKEN_TIMEOUT if not got_delta else 60
+            try:
+                ev = events.get(timeout=0.5)
+            except queue.Empty:
+                if approval_pending():
+                    last_activity = time.time()  # waiting on the user, not on Claude
+                elif time.time() - last_activity > limit:
+                    log("timeout waiting for claude; restarting")
+                    start()
+                    return
+                yield None  # heartbeat: lets the HTTP handler notice a dropped connection
+                continue
+            last_activity = time.time()
+            t = ev.get("type")
+            if t == "__eof__":
+                log("claude exited; will restart next turn")
+                return
+            if t == "stream_event":
+                d = ev.get("event", {}).get("delta", {})
+                if d.get("type") == "text_delta" and d.get("text"):
+                    got_delta = True
+                    spoken.append(d["text"])
+                    yield d["text"]
+            elif t == "result":
+                pending_results -= 1
+                finished = True
+                record_usage(ev, utterance=text)
+                if not got_delta and ev.get("result"):
+                    spoken.append(ev["result"])
+                    yield ev["result"]
+                return
+    finally:
+        _set_working(False)
+        # Record whatever was actually produced (even if interrupted).
+        heard = "".join(spoken)
+        history.append((text, heard))
+        if not finished:
+            interrupt_note = ("(The learner interrupted you. They only heard the start of your last reply: "
+                              f"\"{heard[:200]}\". Treat the rest as NOT said. Learner says: )")
+        if time.time() - t0 > 0:
+            log(f"turn done in {time.time()-t0:.1f}s, {len(''.join(spoken))} chars")
+
+
+WORKING_FILE = os.path.join(RUN_DIR, "working")
+
+
+def _set_working(on):
+    """While this file exists, Claude has the user's words and is working on a reply
+    (possibly silently: searching, running tools, waiting for an approval)."""
+    try:
+        if on:
+            with open(WORKING_FILE, "w") as f:
+                f.write(str(time.time()))
+        else:
+            os.remove(WORKING_FILE)
+    except OSError:
+        pass
+
+
+def approval_pending():
+    return os.path.exists(APPROVAL_REQ)
+
+
+def current_approval():
+    try:
+        with open(APPROVAL_REQ) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+YES_RE = re.compile(r"^\W*(yes|yeah|yep|yup|sure|ok(ay)?|go( ahead)?|do it|allow( it)?|approved?|"
+                    r"confirm(ed)?|proceed|please do)\b", re.I)
+NO_RE = re.compile(r"^\W*(no|nope|nah|don'?t|do not|stop|cancel|deny|reject|wait|hold on)\b", re.I)
+
+
+def answer_approval_by_voice(utterance):
+    """Turn a spoken reply into an approval decision. Returns text to speak instead of
+    resuming Claude when voice can't be used (dangerous action), else None."""
+    req = current_approval()
+    if not req:
+        return None
+    if YES_RE.search(utterance) and not NO_RE.search(utterance):
+        if req.get("level") == "danger":
+            return ("That one needs a key press to be safe. Press Super Alt Y to allow it, "
+                    "or Super Alt N to cancel.")
+        decision, note = "allow", ""
+    elif NO_RE.search(utterance):
+        decision, note = "deny", f"They said: \"{utterance}\""
+    else:
+        # Anything else (a question, a change of plan) declines and passes their words on.
+        decision, note = "deny", (f"Instead of answering yes or no they said: \"{utterance}\". "
+                                  "Respond to that.")
+    tmp = APPROVAL_DEC + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"id": req["id"], "decision": decision, "via": "voice", "note": note}, f)
+    os.replace(tmp, APPROVAL_DEC)
+    log(f"voice approval: {decision} ({utterance!r})")
+    return None
+
+
+def last_user(messages):
+    for m in reversed(messages):
+        if m.get("role") == "user":
+            c = m.get("content")
+            if isinstance(c, list):
+                c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+            return c or ""
+    return ""
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path.rstrip("/").endswith("/models"):
+            self._json(200, {"object": "list", "data": [{"id": "claude-tutor", "object": "model"}]})
+        else:
+            self._json(200, {"ok": True})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(n) or b"{}")
+        if not self.path.endswith("/chat/completions"):
+            return self._json(404, {"error": "not found"})
+        msgs = body.get("messages", [])
+        text = last_user(msgs)
+        cid, created = "chatcmpl-" + uuid.uuid4().hex[:12], int(time.time())
+
+        def chunk(delta, finish=None):
+            return "data: " + json.dumps({
+                "id": cid, "object": "chat.completion.chunk", "created": created,
+                "model": "claude-tutor",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }) + "\n\n"
+
+        def reply_locally(content):
+            """Answer without Claude (warm-up pings, held fragments)."""
+            if body.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                payload = (chunk({"role": "assistant", "content": content}) + chunk({}, "stop")
+                           + "data: [DONE]\n\n").encode()
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            else:
+                self._json(200, {"id": cid, "object": "chat.completion", "created": created,
+                                 "model": "claude-tutor",
+                                 "choices": [{"index": 0, "finish_reason": "stop",
+                                              "message": {"role": "assistant", "content": content}}]})
+
+        # The voice server's start-up warm-up ping: never send it to Claude.
+        if text == "Hello" and any(m.get("content") == "You are a helpful assistant" for m in msgs):
+            return reply_locally("Hi.")
+
+        if PTT_FILE:
+            utterance = collect_ptt_turn(text)
+            if utterance is None:  # superseded by a later piece of the same turn
+                try:
+                    reply_locally("")
+                except OSError:
+                    pass
+                return
+        else:
+            utterance = collect_turn(text)
+            if utterance is None:
+                return reply_locally("")  # still waiting for "over": stay silent
+        # Spoken answer to a pending approval: record the decision, then carry on with
+        # the reply Claude was in the middle of instead of starting a new turn.
+        resume = False
+        if approval_pending():
+            say_instead = answer_approval_by_voice(utterance)
+            if say_instead:
+                return reply_locally(say_instead)
+            resume = True
+
+        text = take_desktop_activity() + utterance
+
+        if not lock.acquire(timeout=20):
+            log("lock busy >20s; restarting claude")
+            start()
+            lock.acquire()
+        global suspended
+        try:
+            if suspended is not None:
+                if resume:
+                    gen, suspended = suspended, None
+                    log("resuming the reply that was waiting for approval")
+                else:
+                    suspended.close()  # a new turn: the old reply counts as interrupted
+                    suspended = None
+                    gen = ask(text)
+            elif resume:
+                return reply_locally("")  # the waiting reply already finished elsewhere
+            else:
+                gen = ask(text)
+
+            if body.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+
+                def w(s):
+                    d = s.encode()
+                    self.wfile.write(f"{len(d):x}\r\n".encode() + d + b"\r\n")
+                    self.wfile.flush()
+                try:
+                    w(chunk({"role": "assistant", "content": ""}))
+                    for piece in gen:
+                        if piece is None:
+                            w(": waiting\n\n")  # SSE comment: keeps the line alive, detects hang-ups
+                        else:
+                            w(chunk({"content": piece}))
+                    w(chunk({}, "stop"))
+                    w("data: [DONE]\n\n")
+                    self.wfile.write(b"0\r\n\r\n")
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    # Hung up (learner tapped to talk). Keep the reply paused: if they were
+                    # answering an approval it resumes; otherwise the next turn closes it.
+                    suspended = gen
+            else:
+                out = "".join(p for p in gen if p)
+                self._json(200, {
+                    "id": cid, "object": "chat.completion", "created": created,
+                    "model": "claude-tutor",
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                                 "message": {"role": "assistant", "content": out}}],
+                })
+        finally:
+            lock.release()
+
+
+if __name__ == "__main__":
+    threading.Thread(target=_watch_desktop, daemon=True).start()
+    log(f"over-mode {'ON' if OVER_MODE else 'OFF'}")
+    start()
+    log(f"listening on http://127.0.0.1:{PORT}/v1")
+    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

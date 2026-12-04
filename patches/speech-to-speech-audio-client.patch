@@ -1,0 +1,74 @@
+diff --git i/src/speech_to_speech/api/openai_realtime/audio_client.py w/src/speech_to_speech/api/openai_realtime/audio_client.py
+index e3cacc5..f8aede1 100644
+--- i/src/speech_to_speech/api/openai_realtime/audio_client.py
++++ w/src/speech_to_speech/api/openai_realtime/audio_client.py
+@@ -13,6 +13,7 @@ import inspect
+ import json
+ import logging
+ import multiprocessing
++import os
+ import signal
+ import sys
+ import time
+@@ -604,6 +605,7 @@ def handle_server_event(
+             renderer.finish_live_assistant_text()
+             print(f"EVENT: {event.type}", flush=True)
+     elif event.type == "input_audio_buffer.speech_started":
++        print("\nSPEECH: started", flush=True)  # local patch: lets the tutor wrapper know words were heard
+         renderer.finish_live_assistant_text()
+         # Without barge-in the server keeps the response, so its queued audio must keep playing.
+         if interrupt_response:
+@@ -1258,11 +1260,52 @@ def _open_audio_streams(config: RealtimeAudioClientConfig, playback: PlaybackBuf
+         if echo_canceller is not None:
+             echo_canceller.render(bytes(outdata), time_info.outputBufferDacTime + output_clock_offset)
+ 
++    playing_state = [False]  # local patch: announce playback start/stop for the tutor's turn beep
++
++    # Local patch: push-to-talk. When VOICE_TUTOR_PTT_FILE is set, the mic is live
++    # only while that file says "open"; otherwise silence is sent so the server's
++    # turn detection sees the turn end. Opening the mic cuts off tutor playback.
++    ptt_file = os.environ.get("VOICE_TUTOR_PTT_FILE")
++    mic_open = [ptt_file is None]
++    # After the mic closes, send this many seconds of silence so the server sees the
++    # turn end, then send nothing at all so the server idles instead of analysing silence.
++    silence_tail = float(os.environ.get("VOICE_TUTOR_SILENCE_TAIL", "3"))
++    mic_closed_at = [0.0]
++
++    def watch_ptt() -> None:
++        last = None
++        while True:
++            try:
++                with open(ptt_file) as fh:
++                    now_open = fh.read().strip() == "open"
++            except OSError:
++                now_open = False
++            if now_open != last:
++                last = now_open
++                if not now_open and last is not None:
++                    mic_closed_at[0] = time.monotonic()
++                mic_open[0] = now_open
++                if now_open:
++                    playback.clear()  # tapping to talk interrupts the tutor
++                print("\nMIC: open" if now_open else "\nMIC: closed", flush=True)
++            time.sleep(0.03)
++
++    if ptt_file:
++        Thread(target=watch_ptt, daemon=True).start()
++
+     def callback_send(indata: Any, _frames: int, time_info: Any, status: Any) -> None:
+         if status:
+             logger.warning("Microphone status: %s", status)
+-        if config.block_mic_during_playback and playback.is_active():
++        active = playback.is_active()
++        if active != playing_state[0]:
++            playing_state[0] = active
++            print("\nPLAYBACK: active" if active else "\nPLAYBACK: idle", flush=True)
++        if config.block_mic_during_playback and active:
+             return
++        if not mic_open[0]:
++            if time.monotonic() - mic_closed_at[0] > silence_tail:
++                return  # idle: send nothing
++            indata = bytes(len(indata))  # just closed: send silence so the turn ends
+         chunk = bytes(indata)
+         if echo_canceller is not None:
+             chunk = echo_canceller.capture(

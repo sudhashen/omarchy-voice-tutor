@@ -1,0 +1,7 @@
+# Runtime logs and personal data: never published
+*.log
+*.out
+usage.jsonl
+*.bak
+__pycache__/
+.venv/

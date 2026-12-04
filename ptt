@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Voice tutor push-to-talk: ptt toggle | open | close | status
+# Bound to a Right Ctrl tap in ~/.config/hypr/bindings.lua; the overlay button runs it too.
+dir="${VOICE_RUN_DIR:-${XDG_RUNTIME_DIR:-/tmp}/voice-tutor}"
+f="$dir/mic"
+[[ -d $dir ]] || exit 0               # tutor not running: do nothing
+cur=$(cat "$f" 2>/dev/null || echo closed)
+case "${1:-toggle}" in
+  toggle) [[ $cur == open ]] && new=closed || new=open ;;
+  open)   new=open ;;
+  close)  new=closed ;;
+  status) echo "$cur"; exit 0 ;;
+  *) echo "usage: ptt toggle|open|close|status" >&2; exit 2 ;;
+esac
+printf '%s' "$new" > "$f.tmp" && mv "$f.tmp" "$f"

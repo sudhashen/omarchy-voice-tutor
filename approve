@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Answer the voice assistant's pending approval: approve yes | no
+# Bound to Super+Alt+Y / Super+Alt+N; the overlay's Allow/Deny buttons run it too.
+dir="${VOICE_RUN_DIR:-${XDG_RUNTIME_DIR:-/tmp}/voice-tutor}"
+[[ -f $dir/approval.json ]] || exit 0   # nothing pending
+id=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["id"])' "$dir/approval.json" 2>/dev/null)
+case "$1" in
+  yes|allow|y) d=allow ;;
+  no|deny|n)   d=deny ;;
+  *) echo "usage: approve yes|no" >&2; exit 2 ;;
+esac
+printf '{"id":"%s","decision":"%s","via":"key"}' "$id" "$d" > "$dir/approval.decision.tmp" \
+  && mv "$dir/approval.decision.tmp" "$dir/approval.decision"
