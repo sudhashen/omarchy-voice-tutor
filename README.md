@@ -16,6 +16,10 @@ I built this while learning Linux and AI on a spare laptop. It's a personal proj
 
 - **Push-to-talk:** tap Right Ctrl to talk, tap again to send. An on-screen badge shows listening / thinking / speaking; no badge means it's off.
 - **Teach or do, no modes:** it works out from how you ask whether to teach you or act for you.
+- **See what it's doing:** while it thinks, a box above the badge shows its working notes ("Checking your bindings for what Super+Shift+2 does") and each step it takes: files read, searches, commands, edits. The notes are never spoken; you only hear the answer.
+- **Status strip:** always on screen while it runs: model, how full its context is, and your plan's 5-hour and weekly usage with time until each resets, so you don't need a terminal to keep an eye on limits.
+- **Switch models by voice:** say "switch to Opus" or "go back to Sonnet" (or Haiku, Fable). It restarts on that model and keeps the conversation.
+- **Opus for hard tasks:** on Sonnet or Haiku it hands hard work (diagnosing something broken, multi-file changes, unfamiliar setups) to an Opus helper. The box shows the hand-off and the helper's steps; its commands still need your approval.
 - **Approvals:** every command or file change shows an Allow/Deny card. Say "yes"/"no", click, or press Super+Alt+Y / Super+Alt+N. Risky actions (deleting, sudo, installing, network) need a key press; voice can only deny them.
 - **Knows your setup:** loads your real key bindings (`omarchy menu keybindings --print`) and watches Hyprland events, so it can confirm "you opened a terminal".
 - **Long-term memory:** uses Claude Code's built-in memory and transcripts, so it remembers what you've learned and what it changed.
@@ -36,6 +40,7 @@ mic ─▶ speech-to-speech (local: Silero VAD, Parakeet STT, Supertonic TTS) �
 - `claude_shim.py` exposes Claude Code as an OpenAI-style `/v1/chat/completions` endpoint, keeps one persistent session, and logs token use to `usage.jsonl`.
 - `approval_mcp.py` is the permission prompt (`--permission-prompt-tool`); `approve` answers it.
 - `run_talk.py` runs the client and writes state for `overlay.qml` (Quickshell, which Omarchy ships).
+- The shim also reads Claude Code's event stream for the overlay: `<note>` text and tool calls go to `notes`, and model, context and plan usage go to `status.json` (both in `$XDG_RUNTIME_DIR/voice-tutor/`).
 
 | File | Purpose |
 |---|---|
@@ -96,7 +101,8 @@ Note that the `input` group lets any program you run read your keyboard. Logs st
 
 | Variable | Default | |
 |---|---|---|
-| `TUTOR_MODEL` | `sonnet` | Claude model for conversation |
+| `TUTOR_MODEL` | `sonnet` | Claude model to start on (switch later by voice) |
+| `TUTOR_EXPERT_MODEL` | `opus` | Model of the helper that hard tasks are handed to (off when already on it, Opus or Fable) |
 | `TALK_MODE` | `ptt` | `ptt` (Right Ctrl) or `over` (hands-free: end each turn by saying "over") |
 | `MIC_MODE` | speakers | `headphones` enables echo cancellation instead of muting the mic while it speaks |
 | `REVIEW_MODEL` | `sonnet` | Model for the nightly activity review |
@@ -106,6 +112,7 @@ Note that the `input` group lets any program you run read your keyboard. Logs st
 - Audio never leaves the machine. Your transcribed words, and whatever Claude reads to answer, go to Anthropic as in any Claude Code session.
 - Nothing changes without approval; reading and searching don't ask.
 - Logs (`*.log`, `usage.jsonl`) contain your conversations and are git-ignored.
+- The notes box shows file names and commands on screen while it works; keep that in mind when sharing your screen.
 
 ## Credits
 
