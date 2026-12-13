@@ -20,7 +20,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("SHIM_PORT", "8080"))
-MODEL = os.environ.get("TUTOR_MODEL", "sonnet")
+MODEL = os.environ.get("TUTOR_MODEL", "sonnet").lower()
 FIRST_TOKEN_TIMEOUT = float(os.environ.get("FIRST_TOKEN_TIMEOUT", "40"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 # One companion that teaches or acts depending on what is asked (no modes to pick).
@@ -66,37 +66,67 @@ if BINDINGS:
                "This list is complete and current. Answer binding questions from it; never search files for bindings.\n\n"
                + BINDINGS)
 
-CMD = [
-    "claude", "-p",
-    "--input-format", "stream-json",
-    "--output-format", "stream-json",
-    "--include-partial-messages",
-    "--verbose",
-    "--model", MODEL,
-    "--system-prompt", PROMPT,
-    # --tools (not --allowedTools) removes every other tool and MCP definition from the
-    # context: measured 22.9k -> 4.0k tokens per turn.
-    "--tools", "Read,Grep,Glob,Bash,Edit,Write,WebFetch,WebSearch",
-    # Harmless look-only actions run without asking...
-    "--allowedTools", "Read", "Grep", "Glob", "WebSearch",
-    # Saving memory notes never needs an approval card (memory folder only).
-    f"Edit(/{MEMORY_DIR}/**)", f"Write(/{MEMORY_DIR}/**)",
-    # ...and neither does adding what they learned to the cheat sheet widget.
-    f"Edit(/{CHEATSHEET})", f"Read(/{CHEATSHEET})",
-    # Read-only commands never need approval (a search must not block the conversation).
-    "Bash(ls:*)", "Bash(pwd)", "Bash(which:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)",
-    "Bash(grep:*)", "Bash(rg:*)", "Bash(wc:*)", "Bash(file:*)", "Bash(stat:*)", "Bash(du:*)",
-    "Bash(df:*)", "Bash(uname:*)", "Bash(date)", "Bash(whoami)", "Bash(ps:*)", "Bash(free:*)",
-    "Bash(hyprctl clients:*)", "Bash(hyprctl activewindow:*)", "Bash(hyprctl monitors:*)",
-    "Bash(hyprctl workspaces:*)", "Bash(hyprctl version)", "Bash(omarchy version)",
-    "Bash(omarchy menu keybindings --print)", "Bash(pacman -Q:*)", "Bash(systemctl --user status:*)",
-    f"Bash(python3 {HERE}/activity/summarize.py:*)",  # read-only activity report
-    # ...everything else is put to the user through the overlay / voice.
-    "--strict-mcp-config", "--mcp-config", MCP_CONFIG,
-    "--permission-prompt-tool", "mcp__voice__approve",
-    # Sessions are saved as normal Claude Code transcripts (searchable history of every
-    # conversation, command and file change); kept per cleanupPeriodDays in settings.
-]
+TOOLS = "Read,Grep,Glob,Bash,Edit,Write,WebFetch,WebSearch"
+# Models the tutor can switch to by voice ("switch to Opus"). On the strongest ones the
+# expert helper is left out: there is nothing stronger to hand work to.
+MODELS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus", "fable": "Fable"}
+STRONG_MODELS = {"opus", "fable"}
+EXPERT_MODEL = os.environ.get("TUTOR_EXPERT_MODEL", "opus")
+EXPERT = {
+    "description": ("Expert helper on a stronger model, for hard tasks: diagnosing why something "
+                    "is broken, changes across several files, unfamiliar multi-step setups, or after "
+                    "a first attempt failed. Give it the full context; it sees nothing else."),
+    "prompt": ("You are the expert helper of a voice tutor on an Omarchy (Arch Linux + Hyprland) desktop. "
+               "The tutor handed you a hard task. Work it out carefully and check your results. "
+               "Every command or file change you make is shown to the user for approval; never use sudo "
+               "unless the task says they asked for it, and back up a config file before editing it. "
+               "You cannot talk to the user. Finish with a short plain-English report for the tutor: "
+               "what you found, what you changed and why, whether it worked, and anything the user "
+               "still needs to do."),
+    "model": EXPERT_MODEL,
+    "tools": TOOLS.split(","),
+}
+
+
+def has_helper(model):
+    return model not in STRONG_MODELS and model != EXPERT_MODEL
+
+
+def build_cmd(model):
+    helper = has_helper(model)
+    return [
+        "claude", "-p",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--model", model,
+        "--system-prompt", PROMPT,
+        # --tools (not --allowedTools) removes every other tool and MCP definition from the
+        # context: measured 22.9k -> 4.0k tokens per turn.
+        "--tools", TOOLS + (",Agent" if helper else ""),
+        # Harmless look-only actions run without asking...
+        "--allowedTools", "Read", "Grep", "Glob", "WebSearch", *(["Agent"] if helper else []),
+        # Saving memory notes never needs an approval card (memory folder only).
+        f"Edit(/{MEMORY_DIR}/**)", f"Write(/{MEMORY_DIR}/**)",
+        # ...and neither does adding what they learned to the cheat sheet widget.
+        f"Edit(/{CHEATSHEET})", f"Read(/{CHEATSHEET})",
+        # Read-only commands never need approval (a search must not block the conversation).
+        "Bash(ls:*)", "Bash(pwd)", "Bash(which:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)",
+        "Bash(grep:*)", "Bash(rg:*)", "Bash(wc:*)", "Bash(file:*)", "Bash(stat:*)", "Bash(du:*)",
+        "Bash(df:*)", "Bash(uname:*)", "Bash(date)", "Bash(whoami)", "Bash(ps:*)", "Bash(free:*)",
+        "Bash(hyprctl clients:*)", "Bash(hyprctl activewindow:*)", "Bash(hyprctl monitors:*)",
+        "Bash(hyprctl workspaces:*)", "Bash(hyprctl version)", "Bash(omarchy version)",
+        "Bash(omarchy menu keybindings --print)", "Bash(pacman -Q:*)", "Bash(systemctl --user status:*)",
+        f"Bash(python3 {HERE}/activity/summarize.py:*)",  # read-only activity report
+        # ...everything else is put to the user through the overlay / voice.
+        "--strict-mcp-config", "--mcp-config", MCP_CONFIG,
+        "--permission-prompt-tool", "mcp__voice__approve",
+        # The "expert" helper: a stronger model the tutor hands hard tasks to (see voice_prompt.md).
+        *(["--agents", json.dumps({"expert": EXPERT})] if helper else []),
+        # Sessions are saved as normal Claude Code transcripts (searchable history of every
+        # conversation, command and file change); kept per cleanupPeriodDays in settings.
+    ]
 
 lock = threading.Lock()
 suspended = None       # a reply paused by a hang-up, kept so an approval answer can resume it
@@ -296,12 +326,13 @@ def start():
     if proc is not None and proc.poll() is None:
         proc.kill()
     proc = subprocess.Popen(
-        CMD, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        build_cmd(MODEL), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         # Run in ~/claude so voice and the terminal Claude Code share one project memory
         # (~/.claude/projects/<folder>/memory). Tests can point this elsewhere.
         text=True, bufsize=1, cwd=WORK_DIR,
         # Approval requests wait on a human: give the MCP tool call up to 10 minutes.
-        env={**os.environ, "MCP_TOOL_TIMEOUT": "600000"},
+        # Helpers run in the foreground, so their answer arrives within the same turn.
+        env={**os.environ, "MCP_TOOL_TIMEOUT": "600000", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
     )
     events = queue.Queue()
     threading.Thread(target=_reader, args=(proc, events), daemon=True).start()
@@ -324,6 +355,7 @@ def _discard_stale():
             log("stale turn did not finish; restarting claude")
             start()
             return
+        update_status(ev)
         if ev.get("type") == "result":
             pending_results -= 1
             record_usage(ev, utterance="(interrupted turn)")
@@ -346,6 +378,7 @@ def ask(text):
         needs_seed = False
 
     log(f"to claude: {prompt[:220]!r}")
+    notes_reset()
     _set_working(True)  # tells the overlay/watchdog: words received, Claude is on it
     proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}) + "\n")
     proc.stdin.flush()
@@ -354,11 +387,13 @@ def ask(text):
     spoken = []
     finished = False
     got_delta = False
+    splitter = NoteSplitter()
+    helpers = set()  # tool_use ids of expert hand-offs still running
     t0 = time.time()
     last_activity = time.time()
     try:
         while True:
-            limit = FIRST_TOKEN_TIMEOUT if not got_delta else 60
+            limit = 900 if helpers else FIRST_TOKEN_TIMEOUT if not got_delta else 60
             try:
                 ev = events.get(timeout=0.5)
             except queue.Empty:
@@ -372,22 +407,55 @@ def ask(text):
                 continue
             last_activity = time.time()
             t = ev.get("type")
+            update_status(ev)
             if t == "__eof__":
                 log("claude exited; will restart next turn")
                 return
-            if t == "stream_event":
+            sub = ev.get("parent_tool_use_id")  # set on the helper's own events
+            if t == "stream_event" and not sub:
                 d = ev.get("event", {}).get("delta", {})
                 if d.get("type") == "text_delta" and d.get("text"):
-                    got_delta = True
-                    spoken.append(d["text"])
-                    yield d["text"]
+                    got_delta = True  # Claude is producing text (a note or the answer)
+                    say = splitter.feed(d["text"])
+                    if say and (spoken or say.strip()):  # skip blank gaps before the answer
+                        spoken.append(say)
+                        yield say
+            elif t == "assistant":
+                for block in ev.get("message", {}).get("content", []):
+                    if block.get("type") != "tool_use":
+                        continue
+                    name, inp = block.get("name"), block.get("input") or {}
+                    if name in ("Agent", "Task") and not sub:
+                        helpers.add(block.get("id"))
+                        notes_add("agent", f"Handing this to {EXPERT_MODEL.title()}: "
+                                           f"{inp.get('description', 'a harder task')}")
+                    else:
+                        kind, line = describe_tool(name, inp)
+                        notes_add(kind, f"{EXPERT_MODEL.title()} · {line}" if sub else line)
+            elif t == "user":
+                content = ev.get("message", {}).get("content", [])
+                for block in content if isinstance(content, list) else []:
+                    if block.get("type") == "tool_result" and block.get("tool_use_id") in helpers:
+                        helpers.discard(block["tool_use_id"])
+                        notes_add("agent", f"{EXPERT_MODEL.title()} finished; preparing the answer")
+                    elif block.get("type") == "tool_result" and block.get("is_error"):
+                        res = block.get("content")
+                        if isinstance(res, list):
+                            res = " ".join(b.get("text", "") for b in res if isinstance(b, dict))
+                        notes_add("error", res or "That step failed")
             elif t == "result":
                 pending_results -= 1
                 finished = True
                 record_usage(ev, utterance=text)
+                say = splitter.flush()
+                if say and (spoken or say.strip()):
+                    spoken.append(say)
+                    yield say
                 if not got_delta and ev.get("result"):
-                    spoken.append(ev["result"])
-                    yield ev["result"]
+                    say = NOTE_RE.sub("", ev["result"]).strip()
+                    if say:
+                        spoken.append(say)
+                        yield say
                 return
     finally:
         _set_working(False)
@@ -402,6 +470,149 @@ def ask(text):
 
 
 WORKING_FILE = os.path.join(RUN_DIR, "working")
+# What Claude is doing this turn (working notes + tool steps), one "kind<TAB>text" per line,
+# shown by overlay.qml in a box above the status badge. Never spoken.
+NOTES_FILE = os.path.join(RUN_DIR, "notes")
+NOTE_RE = re.compile(r"<note>.*?(</note>|$)", re.S)
+
+
+# Model, context and plan usage (5-hour / weekly limits), shown under the notes box.
+STATUS_FILE = os.path.join(RUN_DIR, "status.json")
+status = {}
+try:
+    status = json.load(open(STATUS_FILE))  # keep the last known limits across restarts
+except (OSError, ValueError):
+    pass
+
+
+def _pretty_model(m):
+    """claude-sonnet-5-5 -> Sonnet 5.5"""
+    mm = re.match(r"claude-([a-z]+)-(\d+)-(\d+)", m or "")
+    return f"{mm.group(1).title()} {mm.group(2)}.{mm.group(3)}" if mm else (m or "")
+
+
+def update_status(ev):
+    """Pick model, context and plan-usage figures out of a stream event."""
+    t, changed = ev.get("type"), False
+    if t == "system" and ev.get("subtype") == "init" and ev.get("model"):
+        status["model"] = _pretty_model(ev["model"])
+        changed = True
+    elif t == "rate_limit_event":
+        win = (ev.get("rate_limit_info") or {}).get("unifiedWindows") or {}
+        for key, name in (("five_hour", "five"), ("seven_day", "week")):
+            w = win.get(key)
+            if w and w.get("utilization") is not None:
+                status[name] = round(w["utilization"] * 100)
+                status[name + "_reset"] = w.get("resetsAt")
+                changed = True
+    elif t == "assistant":
+        u = ev.get("message", {}).get("usage") or {}
+        ctx = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                           "cache_read_input_tokens"))
+        if ctx:
+            status["ctx"] = ctx
+            changed = True
+    elif t == "result":
+        for mu in (ev.get("modelUsage") or {}).values():
+            if mu.get("contextWindow"):
+                status["ctx_size"] = mu["contextWindow"]
+                changed = True
+    if changed or not ev:
+        try:
+            tmp = STATUS_FILE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(status, f)
+            os.replace(tmp, STATUS_FILE)
+        except OSError:
+            pass
+
+
+def notes_reset():
+    try:
+        open(NOTES_FILE, "w").close()
+    except OSError:
+        pass
+
+
+def notes_add(kind, text):
+    text = " ".join(str(text).split())
+    if not text:
+        return
+    if len(text) > 160:
+        text = text[:157] + "…"
+    try:
+        with open(NOTES_FILE, "a") as f:
+            f.write(f"{kind}\t{text}\n")
+    except OSError:
+        pass
+
+
+def _short(path):
+    path = str(path or "")
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path.startswith(home) else path
+
+
+def describe_tool(name, inp):
+    """One readable line for a tool call, like Claude Code shows in the terminal."""
+    inp = inp or {}
+    if name == "Read":
+        return "read", f"Reading {_short(inp.get('file_path'))}"
+    if name == "Grep":
+        where = f" in {_short(inp['path'])}" if inp.get("path") else ""
+        return "search", f"Searching for '{inp.get('pattern', '')}'{where}"
+    if name == "Glob":
+        return "search", f"Looking for files {inp.get('pattern', '')}"
+    if name == "Bash":
+        return "run", inp.get("description") or f"Running {inp.get('command', '')}"
+    if name in ("Edit", "Write"):
+        return "edit", f"{'Editing' if name == 'Edit' else 'Writing'} {_short(inp.get('file_path'))}"
+    if name == "WebSearch":
+        return "web", f"Web search: {inp.get('query', '')}"
+    if name == "WebFetch":
+        return "web", f"Opening {inp.get('url', '')}"
+    return "run", name
+
+
+class NoteSplitter:
+    """Splits streamed text into spoken text and <note>...</note> notes, even when a
+    tag is cut across deltas. Notes go to the notes file; the rest is returned."""
+    OPEN, CLOSE = "<note>", "</note>"
+
+    def __init__(self):
+        self.buf, self.inside, self.note = "", False, ""
+
+    def feed(self, s):
+        self.buf += s
+        out = []
+        while True:
+            tag = self.CLOSE if self.inside else self.OPEN
+            i = self.buf.find(tag)
+            if i >= 0:
+                part, self.buf = self.buf[:i], self.buf[i + len(tag):]
+            else:
+                # Hold back a tail that could be the start of a tag.
+                keep = next((k for k in range(min(len(tag) - 1, len(self.buf)), 0, -1)
+                             if tag.startswith(self.buf[-k:])), 0)
+                part, self.buf = self.buf[:len(self.buf) - keep], self.buf[len(self.buf) - keep:]
+            if self.inside:
+                self.note += part
+            else:
+                out.append(part)
+            if i < 0:
+                return "".join(out)
+            if self.inside:
+                notes_add("note", self.note)
+                self.note = ""
+            self.inside = not self.inside
+
+    def flush(self):
+        rest, self.buf = self.buf, ""
+        if self.inside:
+            notes_add("note", self.note + rest)
+            self.note, self.inside = "", False
+            return ""
+        return rest
 
 
 def _set_working(on):
@@ -457,6 +668,31 @@ def answer_approval_by_voice(utterance):
     os.replace(tmp, APPROVAL_DEC)
     log(f"voice approval: {decision} ({utterance!r})")
     return None
+
+
+SWITCH_RE = re.compile(r"\b(switch|change|go back|move|swap|use|try)\b.*?\b(" + "|".join(MODELS) + r")\b", re.I)
+
+
+def model_switch_request(utterance):
+    """'switch to Opus' / 'go back to Sonnet' -> 'opus' / 'sonnet', else None. Short
+    commands only, so a question that merely mentions a model goes to Claude."""
+    m = SWITCH_RE.search(utterance)
+    if m and len(utterance.split()) <= 10:
+        return m.group(2).lower()
+    return None
+
+
+def switch_model(name):
+    """Restart Claude on another model; the conversation so far is carried over."""
+    global MODEL, suspended
+    if suspended is not None:
+        suspended.close()
+        suspended = None
+    MODEL = name
+    status["model"] = MODELS[name]
+    update_status({})  # writes the status file
+    start()
+    log(f"model switched to {name} by voice")
 
 
 def last_user(messages):
@@ -546,6 +782,19 @@ class H(BaseHTTPRequestHandler):
             if say_instead:
                 return reply_locally(say_instead)
             resume = True
+
+        wanted = None if resume else model_switch_request(utterance)
+        if wanted:
+            if wanted == MODEL:
+                return reply_locally(f"I'm already on {MODELS[wanted]}.")
+            got = lock.acquire(timeout=20)  # a stuck turn is restarted by the switch anyway
+            try:
+                switch_model(wanted)
+            finally:
+                if got:
+                    lock.release()
+            extra = "" if not has_helper(wanted) else f" I'll still hand hard tasks to {EXPERT_MODEL.title()}."
+            return reply_locally(f"Okay, I've switched to {MODELS[wanted]}.{extra}")
 
         text = take_desktop_activity() + utterance
 

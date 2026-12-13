@@ -26,8 +26,48 @@ PanelWindow {
 
     anchors.bottom: true
     margins.bottom: 28
-    implicitWidth: Math.max(pill.width, card.visible ? card.width : 0)
+    implicitWidth: Math.max(pill.width, card.visible ? card.width : 0, notesBox.visible ? notesBox.width : 0,
+                            statusBar.visible ? statusBar.width : 0)
     implicitHeight: pill.height + (card.visible ? card.height + 10 : 0)
+                    + (notesBox.visible ? notesBox.height + 10 : 0)
+                    + (statusBar.visible ? statusBar.height + 8 : 0)
+
+    // Model, context and plan usage (written by claude_shim.py), or {}.
+    property var status: ({})
+    property real now: Date.now() / 1000
+
+    function fmtTokens(n) {
+        if (n >= 1000000) return (n / 1000000).toFixed(n % 1000000 ? 1 : 0) + "M"
+        if (n >= 1000) return Math.round(n / 1000) + "k"
+        return String(n || 0)
+    }
+    function fmtLeft(epoch) {   // seconds until epoch -> "0h55m" / "3d4h"
+        let s = Math.max(0, Math.round((epoch || 0) - win.now))
+        const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60)
+        return d > 0 ? d + "d" + h + "h" : h + "h" + (m < 10 ? "0" : "") + m + "m"
+    }
+    function pctColor(p) { return p >= 80 ? "#f85149" : p >= 60 ? "#d29922" : "#3fb950" }
+    function colored(p) { return "<font color='" + pctColor(p) + "'>" + p + "%</font>" }
+    readonly property string statusText: {
+        const st = win.status, parts = []
+        const dim = t => "<font color='#7d8590'>" + t + "</font>"
+        if (st.model) parts.push(st.model)
+        if (st.ctx) {
+            const size = st.ctx_size || 200000
+            parts.push("context " + win.colored(Math.round(st.ctx * 100 / size)) + " "
+                       + dim(win.fmtTokens(st.ctx) + " / " + win.fmtTokens(size)))
+        }
+        if (st.five !== undefined)
+            parts.push("5h " + win.colored(st.five) + " " + dim("resets in " + win.fmtLeft(st.five_reset)))
+        if (st.week !== undefined)
+            parts.push("week " + win.colored(st.week) + " " + dim("resets in " + win.fmtLeft(st.week_reset)))
+        return parts.join("<font color='#484f58'>  │  </font>")
+    }
+
+    // What Claude is doing this turn (written by claude_shim.py): [{kind, text}], newest last.
+    property var notes: []
+    readonly property var noteIcons: ({ "note": "💭", "read": "📖", "search": "🔍", "run": "⚙️",
+                                        "edit": "✏️", "web": "🌐", "error": "⚠️", "agent": "🧠" })
 
     // Pending approval (written by approval_mcp.py), or null.
     property var approval: null
@@ -57,6 +97,20 @@ PanelWindow {
         printErrors: false
     }
 
+    FileView {
+        id: notesFile
+        path: win.runDir + "/notes"
+        blockLoading: true
+        printErrors: false
+    }
+
+    FileView {
+        id: statusFile
+        path: win.runDir + "/status.json"
+        blockLoading: true
+        printErrors: false
+    }
+
     Process { id: allowProc; command: [win.approveScript, "yes"] }
     Process { id: denyProc;  command: [win.approveScript, "no"] }
 
@@ -74,6 +128,17 @@ PanelWindow {
             } catch (e) {
                 win.approval = null
             }
+            win.now = Date.now() / 1000
+            statusFile.reload()
+            try {
+                win.status = JSON.parse((statusFile.text() || "").trim() || "{}")
+            } catch (e) {}  // mid-write: keep the last good figures
+            notesFile.reload()
+            win.notes = (notesFile.text() || "").split("\n").filter(l => l.indexOf("\t") > 0)
+                .slice(-6).map(l => {
+                    const i = l.indexOf("\t")
+                    return { kind: l.slice(0, i), text: l.slice(i + 1) }
+                })
             const parts = (stateFile.text() || "").trim().split(" ")
             const age = Date.now() / 1000 - Number(parts[1] || 0)
             if (parts.length === 2 && age < 4) {
@@ -90,7 +155,7 @@ PanelWindow {
         visible: win.approval !== null
         readonly property bool danger: !!win.approval && win.approval.level === "danger"
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: pill.top
+        anchors.bottom: notesBox.visible ? notesBox.top : statusBar.visible ? statusBar.top : pill.top
         anchors.bottomMargin: 10
         width: Math.min(760, Math.max(420, body.implicitWidth + 40))
         height: body.implicitHeight + 32
@@ -157,6 +222,81 @@ PanelWindow {
                     font.pixelSize: 12
                 }
             }
+        }
+    }
+
+    // Working notes and steps while it thinks (never spoken), like Claude Code's terminal view.
+    Rectangle {
+        id: notesBox
+        visible: win.notes.length > 0 && (win.tutorState === "thinking" || win.tutorState === "speaking")
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: statusBar.visible ? statusBar.top : pill.top
+        anchors.bottomMargin: 10
+        width: 620
+        height: notesCol.implicitHeight + 24
+        radius: 14
+        color: "#f2161b22"
+        border.color: "#30363d"
+        border.width: 1
+
+        Column {
+            id: notesCol
+            anchors.centerIn: parent
+            width: notesBox.width - 28
+            spacing: 6
+
+            Repeater {
+                model: win.notes
+                Row {
+                    required property var modelData
+                    required property int index
+                    width: notesCol.width
+                    spacing: 8
+                    // Older lines fade so the newest step stands out.
+                    opacity: index === win.notes.length - 1 ? 1.0 : 0.6
+                    Text {
+                        text: win.noteIcons[modelData.kind] || "•"
+                        font.pixelSize: 13
+                    }
+                    Text {
+                        width: parent.width - 28
+                        text: modelData.text
+                        color: modelData.kind === "note" ? "#e6edf3"
+                             : modelData.kind === "error" ? "#f85149" : "#9ba3ad"
+                        font.pixelSize: 13
+                        font.italic: modelData.kind === "note"
+                        font.family: modelData.kind === "note" ? "" : "monospace"
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+        }
+    }
+
+    // Always-on plan status, like the terminal's status line.
+    Rectangle {
+        id: statusBar
+        visible: win.statusText !== "" && win.tutorState !== "loading"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: pill.top
+        anchors.bottomMargin: 8
+        width: statusLine.implicitWidth + 28
+        height: 28
+        radius: 14
+        color: "#f2161b22"
+        border.color: "#30363d"
+        border.width: 1
+
+        Text {
+            id: statusLine
+            anchors.centerIn: parent
+            text: win.statusText
+            textFormat: Text.StyledText
+            color: "#c9d1d9"
+            font.pixelSize: 12
+            font.family: "monospace"
         }
     }
 
