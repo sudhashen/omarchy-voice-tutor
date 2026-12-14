@@ -18,6 +18,7 @@ I built this while learning Linux and AI on a spare laptop. It's a personal proj
 - **Teach or do, no modes:** it works out from how you ask whether to teach you or act for you.
 - **See what it's doing:** while it thinks, a box above the badge shows its working notes ("Checking your bindings for what Super+Shift+2 does") and each step it takes: files read, searches, commands, edits. The notes are never spoken; you only hear the answer.
 - **Status strip:** always on screen while it runs: model, how full its context is, and your plan's 5-hour and weekly usage with time until each resets, so you don't need a terminal to keep an eye on limits.
+- **sudo with a password box:** when a system setting needs root it runs `sudo -A`; after you approve the command, a password card appears on screen. Your password goes straight to sudo and Claude never sees it. Esc cancels.
 - **Switch models by voice:** say "switch to Opus" or "go back to Sonnet" (or Haiku, Fable). It restarts on that model and keeps the conversation.
 - **Opus for hard tasks:** on Sonnet or Haiku it hands hard work (diagnosing something broken, multi-file changes, unfamiliar setups) to an Opus helper. The box shows the hand-off and the helper's steps; its commands still need your approval.
 - **Approvals:** every command or file change shows an Allow/Deny card. Say "yes"/"no", click, or press Super+Alt+Y / Super+Alt+N. Risky actions (deleting, sudo, installing, network) need a key press; voice can only deny them.
@@ -46,6 +47,7 @@ mic ─▶ speech-to-speech (local: Silero VAD, Parakeet STT, Supertonic TTS) �
 |---|---|
 | `start.sh` / `stop.sh` / `toggle` | Start, stop, or toggle everything |
 | `ptt` | Push-to-talk toggle (bound to Right Ctrl) |
+| `askpass` / `askpass-reply` | sudo password prompt on the overlay (`SUDO_ASKPASS`) |
 | `voice_prompt.md` | The assistant's instructions |
 | `usage.py` | Token use per session |
 | `activity/` | Optional recorder, summariser and nightly review |
@@ -111,6 +113,7 @@ Note that the `input` group lets any program you run read your keyboard. Logs st
 
 - Audio never leaves the machine. Your transcribed words, and whatever Claude reads to answer, go to Anthropic as in any Claude Code session.
 - Nothing changes without approval; reading and searching don't ask.
+- sudo passwords go from the overlay card through a private FIFO in `$XDG_RUNTIME_DIR` straight to sudo: never on a command line, in a file or a log, and never shown to Claude. `askpass` refuses to run unless its parent is sudo, so a command can't call it to read the password. Each sudo command asks again.
 - Logs (`*.log`, `usage.jsonl`) contain your conversations and are git-ignored.
 - The notes box shows file names and commands on screen while it works; keep that in mind when sharing your screen.
 

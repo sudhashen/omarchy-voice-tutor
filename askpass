@@ -1,0 +1,117 @@
+#!/usr/bin/env -S python3 -I
+"""SUDO_ASKPASS helper: asks for the sudo password on the tutor's overlay.
+
+sudo -A runs this with its prompt as the argument and reads the password from our
+stdout. The password travels overlay -> private FIFO -> here -> sudo; it is never
+written to a file, a log, or a command line, and Claude never sees it.
+
+Refuses to run unless its parent is sudo, so a command cannot call it directly to
+read the password into Claude's output.
+
+Protocol: we write askpass.json (prompt, command, fifo, expiry) to the run folder and
+wait on the FIFO. The overlay writes "1<password>\n" to allow or "0\n" to cancel.
+"""
+import json
+import os
+import select
+import signal
+import sys
+import time
+
+TIMEOUT = 180  # seconds to wait for the password
+RUN_DIR = os.environ.get("VOICE_RUN_DIR") or os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "voice-tutor")
+REQ = os.path.join(RUN_DIR, "askpass.json")
+
+
+def fail(msg):
+    print(f"askpass: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def parent_command():
+    """sudo's command line minus sudo's own options, or None if the parent is not sudo."""
+    ppid = os.getppid()
+    try:
+        with open(f"/proc/{ppid}/comm") as f:
+            if f.read().strip() != "sudo":
+                return None
+        with open(f"/proc/{ppid}/cmdline", "rb") as f:
+            args = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+    except OSError:
+        return None
+    args = args[1:]
+    while args and args[0].startswith("-"):  # -A, -k, -E ... (not a full parser; display only)
+        if args[0] in ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U") and len(args) > 1:
+            args = args[1:]
+        args = args[1:]
+    return " ".join(args) or "(no command)"
+
+
+def overlay_alive():
+    try:
+        with open(os.path.join(RUN_DIR, "state")) as f:
+            return time.time() - float(f.read().split()[1]) < 5
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def main():
+    command = parent_command()
+    if command is None:
+        fail("only sudo may run this")
+    if not overlay_alive():
+        fail("the voice tutor overlay is not running")
+
+    rid = f"{os.getpid()}-{int(time.time())}"
+    fifo = os.path.join(RUN_DIR, f"askpass-{rid}.fifo")
+    os.mkfifo(fifo, 0o600)
+
+    def cleanup(*_):
+        for p in (fifo, REQ):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+    def on_signal(*_):
+        cleanup()
+        sys.exit(1)
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
+    try:
+        req = {"id": rid, "prompt": (sys.argv[1] if len(sys.argv) > 1 else "Password:").strip(),
+               "command": command, "fifo": fifo, "expires": time.time() + TIMEOUT}
+        tmp = REQ + ".tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(req, f)
+        os.replace(tmp, REQ)
+
+        # Non-blocking open so we can time out while nobody has written yet.
+        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        # Keep a writer of our own open so poll() doesn't report EOF before the overlay writes.
+        keep = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+        data = b""
+        deadline = time.time() + TIMEOUT
+        while b"\n" not in data:
+            left = deadline - time.time()
+            if left <= 0:
+                fail("timed out waiting for the password")
+            r, _, _ = select.select([fd], [], [], left)
+            if r:
+                chunk = os.read(fd, 4096)
+                if chunk:
+                    data += chunk
+        os.close(keep)
+        os.close(fd)
+        line = data.split(b"\n", 1)[0].decode(errors="replace")
+        if not line.startswith("1"):
+            fail("cancelled")
+        sys.stdout.write(line[1:] + "\n")
+        sys.stdout.flush()
+    finally:
+        cleanup()
+
+
+if __name__ == "__main__":
+    main()

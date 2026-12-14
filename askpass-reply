@@ -1,0 +1,30 @@
+#!/usr/bin/env -S python3 -I
+"""Pass the overlay's answer (on stdin) to a waiting askpass FIFO.
+
+Usage: askpass-reply <fifo>    stdin: "1<password>\n" (allow) or "0\n" (cancel)
+
+Opens the FIFO without O_CREAT and checks it really is a FIFO in the tutor's run
+folder, so the password can never land in a regular file.
+"""
+import os
+import stat
+import sys
+
+RUN_DIR = os.environ.get("VOICE_RUN_DIR") or os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "voice-tutor")
+
+if len(sys.argv) != 2:
+    sys.exit(2)
+path = os.path.realpath(sys.argv[1])
+if os.path.dirname(path) != os.path.realpath(RUN_DIR) or not os.path.basename(path).startswith("askpass-"):
+    sys.exit("askpass-reply: not an askpass FIFO")
+data = sys.stdin.buffer.readline()
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)  # fails if no askpass is waiting
+except OSError:
+    sys.exit("askpass-reply: nothing is waiting for a password")
+try:
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        sys.exit("askpass-reply: not a FIFO")
+    os.write(fd, data if data.endswith(b"\n") else data + b"\n")
+finally:
+    os.close(fd)

@@ -27,8 +27,9 @@ PanelWindow {
     anchors.bottom: true
     margins.bottom: 28
     implicitWidth: Math.max(pill.width, card.visible ? card.width : 0, notesBox.visible ? notesBox.width : 0,
-                            statusBar.visible ? statusBar.width : 0)
+                            statusBar.visible ? statusBar.width : 0, pwCard.visible ? pwCard.width : 0)
     implicitHeight: pill.height + (card.visible ? card.height + 10 : 0)
+                    + (pwCard.visible ? pwCard.height + 10 : 0)
                     + (notesBox.visible ? notesBox.height + 10 : 0)
                     + (statusBar.visible ? statusBar.height + 8 : 0)
 
@@ -76,7 +77,24 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "voice-tutor"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Take the keyboard only while the sudo password card is open.
+    WlrLayershell.keyboardFocus: win.askpass ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    // Pending sudo password request (written by ./askpass), or null.
+    property var askpass: null
+    property string answeredId: ""   // hide the card at once after answering
+    property string pendingReply: ""
+    readonly property string askpassReply: Quickshell.env("HOME") + "/claude/tutor/askpass-reply"
+
+    function answerAskpass(ok) {
+        if (!win.askpass) return
+        win.pendingReply = ok ? "1" + pwInput.text + "\n" : "0\n"
+        pwInput.text = ""
+        replyProc.command = [win.askpassReply, win.askpass.fifo]
+        win.answeredId = win.askpass.id
+        win.askpass = null
+        replyProc.running = true
+    }
 
     FileView {
         id: stateFile
@@ -111,6 +129,25 @@ PanelWindow {
         printErrors: false
     }
 
+    FileView {
+        id: askpassFile
+        path: win.runDir + "/askpass.json"
+        blockLoading: true
+        printErrors: false
+    }
+
+    // Hands the answer to askpass over its FIFO via stdin (never on a command line).
+    Process {
+        id: replyProc
+        stdinEnabled: true
+        onStarted: {
+            write(win.pendingReply)
+            win.pendingReply = ""
+            stdinEnabled = false   // EOF
+        }
+        onExited: stdinEnabled = true
+    }
+
     Process { id: allowProc; command: [win.approveScript, "yes"] }
     Process { id: denyProc;  command: [win.approveScript, "no"] }
 
@@ -129,6 +166,15 @@ PanelWindow {
                 win.approval = null
             }
             win.now = Date.now() / 1000
+            askpassFile.reload()
+            try {
+                const r = JSON.parse((askpassFile.text() || "").trim() || "null")
+                const live = r && r.id !== win.answeredId && r.expires > win.now
+                if (!live) win.askpass = null
+                else if (!win.askpass || win.askpass.id !== r.id) win.askpass = r
+            } catch (e) {
+                win.askpass = null
+            }
             statusFile.reload()
             try {
                 win.status = JSON.parse((statusFile.text() || "").trim() || "{}")
@@ -220,6 +266,104 @@ PanelWindow {
                     text: "or say yes / no"
                     color: "#9ba3ad"
                     font.pixelSize: 12
+                }
+            }
+        }
+    }
+
+    // sudo password prompt. The password goes straight to sudo via ./askpass-reply.
+    Rectangle {
+        id: pwCard
+        visible: win.askpass !== null
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: card.visible ? card.top : notesBox.visible ? notesBox.top
+                        : statusBar.visible ? statusBar.top : pill.top
+        anchors.bottomMargin: 10
+        width: 560
+        height: pwCol.implicitHeight + 32
+        radius: 14
+        color: "#f7161b22"
+        border.color: "#f85149"
+        border.width: 2
+        onVisibleChanged: if (visible) pwInput.forceActiveFocus()
+
+        Column {
+            id: pwCol
+            anchors.centerIn: parent
+            width: pwCard.width - 40
+            spacing: 10
+
+            Text {
+                text: "🔒  Password needed for sudo"
+                color: "#f85149"
+                font.pixelSize: 14
+                font.bold: true
+            }
+            Text {
+                width: parent.width
+                text: win.askpass ? win.askpass.command : ""
+                color: "#e6edf3"
+                font.family: "monospace"
+                font.pixelSize: 13
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 4
+                elide: Text.ElideRight
+            }
+            Rectangle {
+                width: parent.width
+                height: 36
+                radius: 8
+                color: "#0d1117"
+                border.color: pwInput.activeFocus ? "#58a6ff" : "#30363d"
+                border.width: 1
+                TextInput {
+                    id: pwInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    verticalAlignment: TextInput.AlignVCenter
+                    echoMode: TextInput.Password
+                    passwordCharacter: "•"
+                    color: "#e6edf3"
+                    font.pixelSize: 15
+                    focus: true
+                    Keys.onReturnPressed: win.answerAskpass(true)
+                    Keys.onEnterPressed: win.answerAskpass(true)
+                    Keys.onEscapePressed: win.answerAskpass(false)
+                }
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: pwInput.text === ""
+                    text: win.askpass ? win.askpass.prompt : ""
+                    color: "#6e7681"
+                    font.pixelSize: 13
+                }
+            }
+            Row {
+                spacing: 12
+                Rectangle {
+                    width: okText.implicitWidth + 28; height: 32; radius: 8
+                    color: okMouse.containsMouse ? "#2ea043" : "#238636"
+                    Text { id: okText; anchors.centerIn: parent; color: "white"; font.bold: true
+                           text: "Continue  (Enter)" }
+                    MouseArea { id: okMouse; anchors.fill: parent; hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor; onClicked: win.answerAskpass(true) }
+                }
+                Rectangle {
+                    width: cancelText.implicitWidth + 28; height: 32; radius: 8
+                    color: cancelMouse.containsMouse ? "#da3633" : "#b62324"
+                    Text { id: cancelText; anchors.centerIn: parent; color: "white"; font.bold: true
+                           text: "Cancel  (Esc)" }
+                    MouseArea { id: cancelMouse; anchors.fill: parent; hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor; onClicked: win.answerAskpass(false) }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "goes straight to sudo; Claude never sees it"
+                    color: "#7d8590"
+                    font.pixelSize: 11
                 }
             }
         }

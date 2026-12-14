@@ -332,7 +332,9 @@ def start():
         text=True, bufsize=1, cwd=WORK_DIR,
         # Approval requests wait on a human: give the MCP tool call up to 10 minutes.
         # Helpers run in the foreground, so their answer arrives within the same turn.
-        env={**os.environ, "MCP_TOOL_TIMEOUT": "600000", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"},
+        env={**os.environ, "MCP_TOOL_TIMEOUT": "600000", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+             # sudo -A asks for the password on the overlay (./askpass); Claude never sees it.
+             "SUDO_ASKPASS": os.path.join(HERE, "askpass"), "VOICE_RUN_DIR": RUN_DIR},
     )
     events = queue.Queue()
     threading.Thread(target=_reader, args=(proc, events), daemon=True).start()
@@ -397,7 +399,7 @@ def ask(text):
             try:
                 ev = events.get(timeout=0.5)
             except queue.Empty:
-                if approval_pending():
+                if approval_pending() or askpass_pending():
                     last_activity = time.time()  # waiting on the user, not on Claude
                 elif time.time() - last_activity > limit:
                     log("timeout waiting for claude; restarting")
@@ -630,6 +632,11 @@ def _set_working(on):
 
 def approval_pending():
     return os.path.exists(APPROVAL_REQ)
+
+
+def askpass_pending():
+    """The overlay is asking for the sudo password (see ./askpass)."""
+    return os.path.exists(os.path.join(RUN_DIR, "askpass.json"))
 
 
 def current_approval():
