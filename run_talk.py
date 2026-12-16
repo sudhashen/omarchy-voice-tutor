@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Run the voice client, track the tutor's state for the overlay, and beep on your turn.
 
-State file: $XDG_RUNTIME_DIR/voice-tutor/state  ->  "<state> <unix-time>"
-  ready      waiting for you (tap Right Ctrl to talk)
-  listening  mic open
-  thinking   you sent; Claude is preparing the reply
-  speaking   the tutor is talking
+State file: $XDG_RUNTIME_DIR/voice-tutor/state  ->  "<state> <unix-time> <state-since>"
+  ready         waiting for you (tap Right Ctrl to talk)
+  listening     mic open
+  transcribing  you sent; your speech is being turned into text (long questions take a while)
+  thinking      the words arrived; Claude is preparing the reply
+  speaking      the tutor is talking
+  nothing       the recogniser found no words
+The third field is when the current state began, so the overlay can count seconds.
 The file is rewritten every second as a heartbeat and removed on exit, so the
 overlay disappears whenever this process is gone.
 
@@ -65,7 +68,7 @@ def write_state(new=None):
             os.makedirs(RUN_DIR, exist_ok=True)
             tmp = f"{STATE_FILE}.{threading.get_ident()}.tmp"
             with open(tmp, "w") as f:
-                f.write(f"{state[0]} {int(time.time())}")
+                f.write(f"{state[0]} {int(time.time())} {int(state_since[0])}")
             os.replace(tmp, STATE_FILE)
         except OSError as e:
             print(f"(overlay state write failed: {e})", flush=True)
@@ -76,25 +79,27 @@ turn = {"heard": False, "replying": False,  # this push-to-talk turn: speech det
         "opened": 0.0, "spoke_for": 0.0}     # when the mic opened / how long it stayed open
 
 
-def patience():
-    """Seconds to wait for a reply before deciding nothing was heard. Speech-to-text
-    re-reads the whole question, so long questions need longer (about 0.12s per second
-    of speech, sometimes twice); allow generously, with a floor of 8s."""
-    return min(90.0, 8.0 + 0.5 * turn["spoke_for"])
+def stuck_after():
+    """Seconds in 'transcribing' before giving up. Whether words were found is normally
+    reported by the voice client ("TRANSCRIPT: done chars=N"), never guessed from a
+    timer: a guess once announced "didn't hear anything" in the middle of a long
+    transcription. This is only a safety net for a voice server that has stopped
+    answering. Speech-to-text on this CPU takes about 0.4s per second of speech, so
+    allow five times that plus a minute."""
+    return 60.0 + 2.0 * turn["spoke_for"]
 
 
 def heartbeat():
     while True:
-        # Words were heard but no reply ever started (e.g. noise the recogniser dropped).
-        if state[0] == "thinking" and claude_working():
-            write_state()  # words arrived; Claude is working (tools, search, approvals)
-        elif (state[0] == "thinking" and not turn["replying"]
-                and time.time() - state_since[0] > patience()):
+        waited = time.time() - state_since[0]
+        if state[0] == "transcribing" and waited > stuck_after():
+            print("(no transcript from the voice server - giving up on this turn)", flush=True)
             nothing_heard()
-        elif state[0] == "thinking" and time.time() - state_since[0] > patience() + 40:
-            write_state("ready")  # last-resort fallback
+        elif (state[0] == "thinking" and not turn["replying"] and not claude_working()
+                and waited > 60):
+            write_state("ready")  # words arrived but no reply ever started: last-resort fallback
         else:
-            write_state()
+            write_state()  # heartbeat; "thinking" simply stays while Claude works
         time.sleep(1)
 
 
@@ -236,9 +241,20 @@ def run_client(cmd, env, log):
                     turn["spoke_for"] = time.time() - turn["opened"]
                 if state[0] == "listening":
                     if turn["heard"]:
-                        write_state("thinking")
+                        write_state("transcribing")
                     else:
                         nothing_heard()  # tapped to send without saying anything
+            elif s.startswith("TRANSCRIPT: done"):
+                # The recogniser has finished; this is the only place that decides
+                # whether speech contained words.
+                if state[0] == "transcribing":
+                    if s.endswith("chars=0"):
+                        nothing_heard()  # sound was detected but it held no words
+                    else:
+                        write_state("thinking")
+            elif s.startswith("TRANSCRIPT: failed"):
+                if state[0] == "transcribing":
+                    nothing_heard()
             elif s.startswith("ASSISTANT: <response started>"):
                 turn["replying"] = True
                 completed, had_audio = False, False

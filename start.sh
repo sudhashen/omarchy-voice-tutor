@@ -18,8 +18,11 @@ if ! ps -eo args | grep -q '[q]s -p .*tutor/overlay.qml'; then
   nohup qs -p "$PWD/overlay.qml" > overlay.log 2>&1 &
 fi
 
+# Push-to-talk: the bridge and the voice server both read the mic file (the server holds
+# transcription until the mic closes), so export it whichever of them needs starting.
+if [[ $TALK_MODE == ptt ]]; then export VOICE_TUTOR_PTT_FILE="$RUN_DIR/mic"; fi
+
 if ! ss -ltn | grep -q ':8080 '; then
-  if [[ $TALK_MODE == ptt ]]; then export VOICE_TUTOR_PTT_FILE="$RUN_DIR/mic"; fi
   nohup python3 claude_shim.py > shim.log 2>&1 &
   echo "bridge: starting (model=$TUTOR_MODEL, mode=$TALK_MODE)"
 fi

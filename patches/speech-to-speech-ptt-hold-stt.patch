@@ -1,0 +1,69 @@
+diff --git i/src/speech_to_speech/STT/base_stt_handler.py w/src/speech_to_speech/STT/base_stt_handler.py
+index 3399f2c..58e3b38 100644
+--- i/src/speech_to_speech/STT/base_stt_handler.py
++++ w/src/speech_to_speech/STT/base_stt_handler.py
+@@ -1,8 +1,9 @@
+ from __future__ import annotations
+ 
+ import logging
++import os
+ from collections import Counter, OrderedDict
+-from time import monotonic, perf_counter
++from time import monotonic, perf_counter, sleep
+ from typing import Any
+ 
+ from speech_to_speech.baseHandler import BaseHandler
+@@ -53,6 +54,9 @@ class BaseSTTHandler(BaseHandler[STTIn, STTOut]):
+             self._log_stale_turn_item(item, "progressive-before-final")
+             return False
+ 
++        if mode == "final":
++            self._hold_while_push_to_talk_open(item)
++
+         wait_for_stability = mode == "final"
+         gate_start = perf_counter()
+         is_latest = self._is_latest_turn_item(
+@@ -85,6 +89,43 @@ class BaseSTTHandler(BaseHandler[STTIn, STTOut]):
+             return False
+         return True
+ 
++    # Local patch: push-to-talk. A pause is not the end of the turn while the
++    # learner still holds the microphone open, and each "final" pass re-reads
++    # the whole turn's audio. Transcribing at every pause kept the recogniser
++    # busy with results that were thrown away, and made the real pass queue
++    # behind them. So wait here until the microphone closes; resumed speech
++    # makes this revision stale and the normal gate below drops it.
++    _PTT_MAX_HOLD_S = 900.0
++
++    def _hold_while_push_to_talk_open(self, item: object) -> None:
++        ptt_file = os.environ.get("VOICE_TUTOR_PTT_FILE")
++        turn_id = getattr(item, "turn_id", None)
++        turn_revision = getattr(item, "turn_revision", None)
++        if not ptt_file or self.speculative_turns is None or turn_id is None or turn_revision is None:
++            return
++        started_at_s = perf_counter()
++        stop_event = getattr(self, "stop_event", None)
++        while perf_counter() - started_at_s < self._PTT_MAX_HOLD_S:
++            if stop_event is not None and stop_event.is_set():
++                break
++            try:
++                with open(ptt_file) as fh:
++                    mic_open = fh.read().strip() == "open"
++            except OSError:
++                mic_open = False  # tutor not running: behave as upstream
++            if not mic_open or not self.speculative_turns.is_latest(turn_id, turn_revision):
++                break
++            sleep(0.05)
++        waited_s = perf_counter() - started_at_s
++        if waited_s >= self._GATE_WAIT_REPORT_S:
++            logger.info(
++                "%s: push-to-talk held final STT %.3fs for turn=%s rev=%s (microphone open)",
++                self.__class__.__name__,
++                waited_s,
++                turn_id,
++                turn_revision,
++            )
++
+     def _record_final_stt(self, item: VADAudio, seconds: float) -> None:
+         """Hold final transcription time until the turn's response absorbs it."""
+         store = getattr(self, "turn_latency_store", None)

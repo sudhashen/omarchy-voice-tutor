@@ -135,6 +135,8 @@ events = None          # queue of parsed stdout events for the current proc
 pending_results = 0    # turns sent whose "result" has not been consumed yet
 history = []           # [(user, assistant)] kept so a restart can re-seed context
 needs_seed = False
+ctx_saved_level = 0    # highest context-fill threshold (percent) already prompted for a handoff save
+CTX_SAVE_LEVELS = (70, 85)
 interrupt_note = ""   # tells claude how much of an interrupted reply the learner heard
 
 
@@ -322,7 +324,7 @@ def _reader(p, q):
 
 
 def start():
-    global proc, events, pending_results, needs_seed
+    global proc, events, pending_results, needs_seed, ctx_saved_level
     if proc is not None and proc.poll() is None:
         proc.kill()
     proc = subprocess.Popen(
@@ -341,6 +343,7 @@ def start():
     pending_results = 0
     start_restart_cost_reset()
     needs_seed = bool(history)
+    ctx_saved_level = 0
     log(f"claude started (model={MODEL}, reseed={needs_seed})")
 
 
@@ -365,7 +368,7 @@ def _discard_stale():
 
 def ask(text):
     """Yield text deltas for one user turn."""
-    global pending_results, needs_seed, interrupt_note
+    global pending_results, needs_seed, interrupt_note, ctx_saved_level
     if proc is None or proc.poll() is not None:
         start()
     _discard_stale()
@@ -378,6 +381,22 @@ def ask(text):
         recap = "\n".join(f"Learner: {u}\nYou: {a}" for u, a in history[-8:])
         prompt = f"(Lesson so far, for context only:\n{recap}\n)\n{prompt}"
         needs_seed = False
+
+    # Context-fill guard: at 70% and 85% full, tell Claude to save a handoff note to memory.
+    try:
+        used, size = status.get("ctx") or 0, status.get("ctx_size") or 0
+        pct = 100 * used / size if size else 0
+        hit = [l for l in CTX_SAVE_LEVELS if pct >= l and l > ctx_saved_level]
+        if hit:
+            ctx_saved_level = max(hit)
+            prompt = (f"(System: your context is about {round(pct)}% full and may be trimmed soon. "
+                      "Before answering, silently save a handoff note to your memory folder: what you and "
+                      "the learner are doing right now, decisions made, pending steps, and anything learned "
+                      "or changed this session. Update an existing note rather than duplicating, and keep "
+                      "the MEMORY.md index current. Do not mention this to the learner.)\n" + prompt)
+            log(f"context {pct:.0f}% full: asked claude to save a handoff note")
+    except Exception as e:
+        log(f"context guard error: {e}")
 
     log(f"to claude: {prompt[:220]!r}")
     notes_reset()

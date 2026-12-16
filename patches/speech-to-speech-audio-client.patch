@@ -1,5 +1,5 @@
 diff --git i/src/speech_to_speech/api/openai_realtime/audio_client.py w/src/speech_to_speech/api/openai_realtime/audio_client.py
-index e3cacc5..f8aede1 100644
+index e3cacc5..a57ff63 100644
 --- i/src/speech_to_speech/api/openai_realtime/audio_client.py
 +++ w/src/speech_to_speech/api/openai_realtime/audio_client.py
 @@ -13,6 +13,7 @@ import inspect
@@ -18,7 +18,21 @@ index e3cacc5..f8aede1 100644
          renderer.finish_live_assistant_text()
          # Without barge-in the server keeps the response, so its queued audio must keep playing.
          if interrupt_response:
-@@ -1258,11 +1260,52 @@ def _open_audio_streams(config: RealtimeAudioClientConfig, playback: PlaybackBuf
+@@ -634,10 +636,13 @@ def handle_server_event(
+         renderer.finish_live_assistant_text()
+         item_id = getattr(event, "item_id", None)
+         transcript = event.transcript or ""
++        # local patch: tells the tutor wrapper the recogniser finished, and whether it found words
++        print(f"\nTRANSCRIPT: done chars={len(transcript.strip())}", flush=True)
+         renderer.render_live_user_text(transcript.strip(), final=True)
+         renderer.user_transcript_by_item.pop(item_id, None)
+         renderer.user_snapshot_by_item.pop(item_id, None)
+     elif event.type == "conversation.item.input_audio_transcription.failed":
++        print("\nTRANSCRIPT: failed", flush=True)  # local patch: see "TRANSCRIPT: done" above
+         renderer.clear_live_user_text()
+         renderer.finish_live_assistant_text()
+         item_id = getattr(event, "item_id", None)
+@@ -1258,11 +1263,52 @@ def _open_audio_streams(config: RealtimeAudioClientConfig, playback: PlaybackBuf
          if echo_canceller is not None:
              echo_canceller.render(bytes(outdata), time_info.outputBufferDacTime + output_clock_offset)
  

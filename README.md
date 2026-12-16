@@ -14,7 +14,7 @@ I built this while learning Linux and AI on a spare laptop. It's a personal proj
 
 ## Features
 
-- **Push-to-talk:** tap Right Ctrl to talk, tap again to send. An on-screen badge shows listening / thinking / speaking; no badge means it's off.
+- **Push-to-talk:** tap Right Ctrl to talk, tap again to send. An on-screen badge shows listening / transcribing / thinking / speaking, counting seconds while it works; no badge means it's off. Your words are transcribed once, when you tap to send, so long questions don't queue behind wasted passes.
 - **Teach or do, no modes:** it works out from how you ask whether to teach you or act for you.
 - **See what it's doing:** while it thinks, a box above the badge shows its working notes ("Checking your bindings for what Super+Shift+2 does") and each step it takes: files read, searches, commands, edits. The notes are never spoken; you only hear the answer.
 - **Status strip:** always on screen while it runs: model, how full its context is, and your plan's 5-hour and weekly usage with time until each resets, so you don't need a terminal to keep an eye on limits.
@@ -37,7 +37,7 @@ mic ─▶ speech-to-speech (local: Silero VAD, Parakeet STT, Supertonic TTS) �
               overlay.qml  ◀──────  approval_mcp.py (MCP permission-prompt tool)
 ```
 
-- [huggingface/speech-to-speech](https://github.com/huggingface/speech-to-speech) does all audio locally on CPU. `patches/` adds push-to-talk and playback events to its client.
+- [huggingface/speech-to-speech](https://github.com/huggingface/speech-to-speech) does all audio locally on CPU. `patches/` adds push-to-talk, playback and transcript events to its client, and makes its server wait for the mic to close before transcribing.
 - `claude_shim.py` exposes Claude Code as an OpenAI-style `/v1/chat/completions` endpoint, keeps one persistent session, and logs token use to `usage.jsonl`.
 - `approval_mcp.py` is the permission prompt (`--permission-prompt-tool`); `approve` answers it.
 - `run_talk.py` runs the client and writes state for `overlay.qml` (Quickshell, which Omarchy ships).
@@ -50,6 +50,7 @@ mic ─▶ speech-to-speech (local: Silero VAD, Parakeet STT, Supertonic TTS) �
 | `askpass` / `askpass-reply` | sudo password prompt on the overlay (`SUDO_ASKPASS`) |
 | `voice_prompt.md` | The assistant's instructions |
 | `usage.py` | Token use per session |
+| `tests/run.sh` | Offline checks of the push-to-talk flow (safe while the tutor runs) |
 | `activity/` | Optional recorder, summariser and nightly review |
 | `systemd/` | User units for the activity recorder and review timer |
 
@@ -69,8 +70,8 @@ mkdir -p ~/claude/vendor/speech-to-speech
 git clone <this repo> ~/claude/tutor
 git clone https://github.com/huggingface/speech-to-speech ~/claude/vendor/speech-to-speech/repo
 cd ~/claude/vendor/speech-to-speech/repo
-git checkout 728e14b            # version the patch was made against
-git apply ~/claude/tutor/patches/speech-to-speech-audio-client.patch
+git checkout 728e14b            # version the patches were made against
+git apply ~/claude/tutor/patches/*.patch
 
 cd ~/claude/tutor
 uv venv --python 3.12 .venv

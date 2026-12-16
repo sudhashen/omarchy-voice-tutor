@@ -18,11 +18,23 @@ PanelWindow {
         "loading":   { color: "#8a8f98", text: "Voice tutor · starting…",      hint: "" },
         "ready":     { color: "#3fb950", text: "Ready",                        hint: "tap Right Ctrl to talk" },
         "listening": { color: "#f85149", text: "Listening…",                   hint: "tap Right Ctrl to send" },
+        "transcribing": { color: "#e3b341", text: "Transcribing your words…",  hint: "" },
         "thinking":  { color: "#d29922", text: "Thinking…",                    hint: "" },
         "speaking":  { color: "#58a6ff", text: "Speaking…",                    hint: "tap Right Ctrl to interrupt" },
         "nothing":   { color: "#a371f7", text: "Didn't hear anything",         hint: "tap Right Ctrl to try again" }
     })
     readonly property var look: looks[tutorState] || looks["loading"]
+    // When the current state began (third field of the state file), to count seconds
+    // while it works so a long wait never looks like a freeze.
+    property real stateSince: 0
+    readonly property bool working: tutorState === "transcribing" || tutorState === "thinking"
+    readonly property string hintText: {
+        if (win.working && win.stateSince > 0) {
+            const s = Math.max(0, Math.round(win.now - win.stateSince))
+            return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s"
+        }
+        return win.look.hint
+    }
 
     anchors.bottom: true
     margins.bottom: 28
@@ -187,9 +199,10 @@ PanelWindow {
                 })
             const parts = (stateFile.text() || "").trim().split(" ")
             const age = Date.now() / 1000 - Number(parts[1] || 0)
-            if (parts.length === 2 && age < 4) {
+            if (parts.length >= 2 && age < 4) {
                 win.misses = 0
                 win.tutorState = parts[0]
+                win.stateSince = Number(parts[2] || 0)
             } else if (++win.misses > 12) {
                 Qt.quit()
             }
@@ -373,6 +386,7 @@ PanelWindow {
     Rectangle {
         id: notesBox
         visible: win.notes.length > 0 && (win.tutorState === "thinking" || win.tutorState === "speaking")
+                 // (not while transcribing: the notes still showing then belong to the previous turn)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: statusBar.visible ? statusBar.top : pill.top
         anchors.bottomMargin: 10
@@ -472,11 +486,11 @@ PanelWindow {
                 // Pulse while listening or speaking so "live" is obvious at a glance.
                 SequentialAnimation on opacity {
                     running: win.tutorState === "listening" || win.tutorState === "speaking"
-                             || win.tutorState === "thinking"
+                             || win.working
                     loops: Animation.Infinite
                     onRunningChanged: if (!running) dot.opacity = 1
-                    NumberAnimation { to: 0.25; duration: win.tutorState === "thinking" ? 350 : 600 }
-                    NumberAnimation { to: 1.0;  duration: win.tutorState === "thinking" ? 350 : 600 }
+                    NumberAnimation { to: 0.25; duration: win.working ? 350 : 600 }
+                    NumberAnimation { to: 1.0;  duration: win.working ? 350 : 600 }
                 }
             }
 
@@ -490,8 +504,8 @@ PanelWindow {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: win.look.hint !== ""
-                text: "· " + win.look.hint
+                visible: win.hintText !== ""
+                text: "· " + win.hintText
                 color: "#9ba3ad"
                 font.pixelSize: 13
             }

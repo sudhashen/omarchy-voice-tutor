@@ -3,5 +3,6 @@
 *.out
 usage.jsonl
 *.bak
+*.bak.*
 __pycache__/
 .venv/
