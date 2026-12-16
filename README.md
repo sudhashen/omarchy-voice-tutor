@@ -125,4 +125,3 @@ Note that the `input` group lets any program you run read your keyboard. Logs st
 ## License
 
 MIT for this project's code. The patch in `patches/` modifies Apache-2.0 code from speech-to-speech and is offered under the same terms.
-# watcher test
