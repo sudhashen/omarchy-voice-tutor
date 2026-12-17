@@ -61,6 +61,14 @@ mic ─▶ speech-to-speech (local: Silero VAD, Parakeet STT, Supertonic TTS) �
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
 - About 3 GB disk for models and Python packages. Runs on CPU; no GPU needed.
 
+## GPU workstation (optional)
+
+If a machine with an NVIDIA card is reachable over SSH (here: `pop-os` on Tailscale), the tutor runs its voice server there and falls back to this laptop when it is not. Measured 2026-12-17 on an RTX 4060: a 22 s question is transcribed in 0.05 s (laptop 5.4 s), a sentence is voiced in 0.04 s (laptop 3.4 s).
+
+- `workstation/install-on-workstation.sh [user@host]` installs or updates it (user-level, `~/voice-tutor-server`, same commit, patches and package versions as the laptop). `workstation/bench.py` times both engines on either machine.
+- `voice-server.sh` (started by `start.sh`) picks workstation or laptop and switches if the link drops. One SSH connection carries everything; nothing listens on the network. The workstation stops its server and frees the card when the tutor stops or the laptop disappears.
+- `VOICE_SERVER=local ./start.sh` forces laptop-only. `voice-server.log` says which is in use; the server's log is `s2s.log` either way.
+
 ## Install
 
 Paths below assume `~/claude/tutor`; the key bindings and systemd units use it.
