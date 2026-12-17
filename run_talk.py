@@ -204,7 +204,8 @@ def main():
             run_client(cmd, env, log)
             if stopping.is_set():
                 break
-            time.sleep(2)  # client ended (e.g. microphone lost): start a fresh one
+            write_state("loading")  # not "ready" while there is no voice connection
+            time.sleep(2)  # client ended (microphone lost, voice server switched): start a fresh one
     except KeyboardInterrupt:
         pass
     finally:

@@ -29,7 +29,10 @@ run_workstation() {   # returns when the connection or the remote server ends
   while ss -ltn | grep -q ':8765 '; do sleep 0.3; done
   mode "workstation"
   say "using the workstation ($HOST)"
-  {
+  # ssh runs in the foreground so its exit is noticed at once; the feeder is cleaned up after.
+  "${SSH[@]}" -o ExitOnForwardFailure=yes \
+      -L 8765:127.0.0.1:8765 -R 18080:127.0.0.1:8080 \
+      "$HOST" "TTS=$TTS ~/voice-tutor-server/session.sh" >> s2s.log 2>&1 < <(
     cat "$RUN_DIR/mic" 2>/dev/null; echo
     inotifywait -m -q -e close_write -e moved_to --format %f "$RUN_DIR" 2>/dev/null |
       while IFS= read -r f; do
@@ -38,9 +41,7 @@ run_workstation() {   # returns when the connection or the remote server ends
           state) echo hb ;;                                # the tutor's once-a-second heartbeat
         esac
       done
-  } | "${SSH[@]}" -o ExitOnForwardFailure=yes \
-        -L 8765:127.0.0.1:8765 -R 18080:127.0.0.1:8080 \
-        "$HOST" "TTS=$TTS ~/voice-tutor-server/session.sh" >> s2s.log 2>&1
+  )
   pkill -f "inotifywait -m -q .*$RUN_DIR" 2>/dev/null
   say "workstation connection ended"
 }
