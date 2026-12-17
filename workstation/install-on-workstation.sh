@@ -14,7 +14,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 git -C "$VENDOR" diff > "$T/local.patch"
 uv pip freeze --python "$TUTOR/.venv/bin/python" | grep -v -E '^(-e|speech-to-speech)' > "$T/constraints.txt"
 ssh "$HOST" 'mkdir -p ~/voice-tutor-server'
-scp -q "$T/local.patch" "$T/constraints.txt" "$HERE/bench.py" "$HOST:voice-tutor-server/"
+scp -q "$T/local.patch" "$T/constraints.txt" "$HERE/bench.py" "$HERE/session.sh" "$HOST:voice-tutor-server/"
 ssh "$HOST" COMMIT="$COMMIT" bash -s <<'REMOTE'
 set -euo pipefail
 cd ~/voice-tutor-server
@@ -26,6 +26,12 @@ git -C repo checkout -q -f "$COMMIT"          # -f: drop the previously applied 
 git -C repo apply ../local.patch
 [ -d .venv ] || uv venv -q --python 3.12 .venv
 uv pip install -q --python .venv/bin/python -c constraints.txt -e repo pywebrtc-audio supertonic
+# GPU build of the voice engine's runtime (installed after, so it overlays the CPU build),
+# plus the one CUDA library it needs that PyTorch does not bring along.
+ORT=$(uv pip list --python .venv/bin/python 2>/dev/null | awk '$1=="onnxruntime"{print $2}')
+uv pip install -q --python .venv/bin/python "onnxruntime-gpu==$ORT" nvidia-curand
+chmod +x session.sh
+.venv/bin/python -c "import onnxruntime as o; print('onnxruntime', o.__version__, [p for p in o.get_available_providers() if 'CUDA' in p])"
 .venv/bin/python -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
 echo "installed in ~/voice-tutor-server"
 REMOTE

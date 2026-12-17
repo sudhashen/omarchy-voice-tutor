@@ -27,17 +27,15 @@ if ! ss -ltn | grep -q ':8080 '; then
   echo "bridge: starting (model=$TUTOR_MODEL, mode=$TALK_MODE)"
 fi
 
-if ! ss -ltn | grep -q ':8765 '; then
-  nohup .venv/bin/speech-to-speech serve \
-    --llm_backend chat-completions --model_name claude-tutor \
-    --responses_api_base_url http://127.0.0.1:8080/v1 --responses_api_api_key unused \
-    --responses_api_stream --tts "$TTS" \
-    --torch_num_threads 4 --no_enable_live_transcription > s2s.log 2>&1 &
-    # 4 CPU threads: ~2x faster speech-to-text than the default 1 (6+ is slower again).
-    # No live transcription: nothing displays it, and it kept the recogniser busy while you talk.
-  echo "voice server: loading models (tts=$TTS)..."
-  until ss -ltn | grep -q ':8765 '; do loading; sleep 1; done
+# Voice server: on the GPU workstation when it is reachable, else on this laptop
+# (voice-server.sh decides, and switches if the workstation connection drops).
+: > s2s.log
+if ! ps -eo args | grep -q '[v]oice-server\.sh'; then
+  nohup ./voice-server.sh > voice-server.log 2>&1 &
+  echo "voice server: starting (tts=$TTS)..."
 fi
+until curl -s -o /dev/null -m 2 http://127.0.0.1:8765/; do loading; sleep 1; done
+echo "voice server: on the $(cat "$RUN_DIR/server" 2>/dev/null || echo laptop)"
 echo "voice server: ready"
 
 nohup python3 run_talk.py > run_talk.out 2>&1 &
