@@ -1,0 +1,35 @@
+diff --git i/src/speech_to_speech/TTS/supertonic_tts_handler.py w/src/speech_to_speech/TTS/supertonic_tts_handler.py
+index a767b68..640011e 100644
+--- i/src/speech_to_speech/TTS/supertonic_tts_handler.py
++++ w/src/speech_to_speech/TTS/supertonic_tts_handler.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import os
+ import logging
+ from threading import Event
+ from typing import Iterator
+@@ -92,6 +93,23 @@ class SupertonicTTSHandler(BaseTTSHandler):
+             )
+             raise
+ 
++        # Local patch: Supertonic only ever asks for the CPU. With VOICE_TUTOR_TTS_GPU=1
++        # (set on the GPU workstation) request CUDA first; measured 2026-12-17 on an
++        # RTX 4060: one sentence in 0.04s instead of 2.1s. Falls back to CPU by itself.
++        if os.environ.get("VOICE_TUTOR_TTS_GPU") == "1":
++            try:
++                import onnxruntime as ort
++                import supertonic.config
++                import supertonic.loader
++
++                ort.preload_dlls()  # CUDA/cuDNN from the pip "nvidia" packages
++                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
++                supertonic.config.DEFAULT_ONNX_PROVIDERS = providers
++                supertonic.loader.DEFAULT_ONNX_PROVIDERS = providers
++                logger.info("Supertonic: asking for the GPU (%s)", ort.get_available_providers())
++            except Exception as exc:  # never stop the tutor over this
++                logger.warning("Supertonic GPU setup failed, using CPU: %s", exc)
++
+         self.tts = TTS(auto_download=True)
+         self.voice_style = self.tts.get_voice_style(voice_name=self.voice)
+         logger.info("Loaded Supertonic TTS with voice %r", self.voice)
