@@ -92,7 +92,12 @@ def stuck_after():
 def heartbeat():
     while True:
         waited = time.time() - state_since[0]
-        if state[0] == "transcribing" and waited > stuck_after():
+        if state[0] == "transcribing" and claude_working():
+            # The bridge has this turn's words, so transcription is over even if the
+            # voice client never reported it (seen 2026-12-17: server stopped sending
+            # events). Show "thinking", and never say "nothing heard" while Claude works.
+            write_state("thinking")
+        elif state[0] == "transcribing" and waited > stuck_after():
             print("(no transcript from the voice server - giving up on this turn)", flush=True)
             nothing_heard()
         elif (state[0] == "thinking" and not turn["replying"] and not claude_working()
