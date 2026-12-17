@@ -14,7 +14,7 @@ I built this while learning Linux and AI on a spare laptop. It's a personal proj
 
 ## Features
 
-- **Push-to-talk:** tap Right Ctrl to talk, tap again to send. An on-screen badge shows listening / transcribing / thinking / speaking, counting seconds while it works; no badge means it's off. Your words are transcribed once, when you tap to send, so long questions don't queue behind wasted passes.
+- **Push-to-talk:** tap Right Ctrl to talk, tap again to send. An on-screen badge shows listening / transcribing / thinking / speaking, counting seconds while it works; no badge means it's off. Your words are transcribed once, when you tap to send, so long questions don't queue behind wasted passes. Tapping to speak while it is still working interrupts that job without losing it: Claude keeps everything it has done so far, hears your new words, and carries on unless you tell it otherwise.
 - **Teach or do, no modes:** it works out from how you ask whether to teach you or act for you.
 - **See what it's doing:** while it thinks, a box above the badge shows its working notes ("Checking your bindings for what Super+Shift+2 does") and each step it takes: files read, searches, commands, edits. The notes are never spoken; you only hear the answer.
 - **Status strip:** always on screen while it runs: model, how full its context is, and your plan's 5-hour and weekly usage with time until each resets, so you don't need a terminal to keep an eye on limits.

@@ -19,6 +19,7 @@ r.run_client([sys.argv[1]], dict(os.environ), open(os.devnull, "w"))
 time.sleep(0.3)
 print(" -> ".join(seen))
 seen = [s for s in seen if s != "loading"]   # the start-up state can pass before the first sample
-want = ["ready", "listening", "transcribing", "thinking", "speaking", "ready", "listening", "transcribing", "nothing"]
+want = sys.argv[2].split(",") if len(sys.argv) > 2 else [
+    "ready", "listening", "transcribing", "thinking", "speaking", "ready", "listening", "transcribing", "nothing"]
 assert seen == want, want
 print("state test ok")

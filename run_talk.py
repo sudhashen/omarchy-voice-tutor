@@ -38,7 +38,9 @@ WORKING_FILE = os.path.join(RUN_DIR, "working")  # written by the Claude bridge 
 def claude_working():
     """True if the bridge received this turn's words and Claude is still on it."""
     try:
-        return os.path.getmtime(WORKING_FILE) >= turn["opened"] - 1
+        # After a tap during a working turn the file is older than the tap, yet Claude
+        # is still on it (or about to be interrupted and handed the new words).
+        return os.path.getmtime(WORKING_FILE) >= turn["opened"] - 1 or turn["retap"]
     except OSError:
         return False
 
@@ -76,7 +78,8 @@ def write_state(new=None):
 
 NOTHING_CLIP = os.path.join(HERE, "nothing_heard.wav")
 turn = {"heard": False, "replying": False,  # this push-to-talk turn: speech detected / reply begun
-        "opened": 0.0, "spoke_for": 0.0}     # when the mic opened / how long it stayed open
+        "opened": 0.0, "spoke_for": 0.0,     # when the mic opened / how long it stayed open
+        "retap": False}                      # mic opened while an earlier turn was still pending
 
 
 def stuck_after():
@@ -234,6 +237,7 @@ def run_client(cmd, env, log):
                 write_state("ready")
                 beep()
             elif "MIC: open" in s:
+                turn["retap"] = state[0] in ("transcribing", "thinking")
                 turn["heard"], turn["replying"] = False, False
                 turn["opened"], turn["spoke_for"] = time.time(), 0.0
                 write_state("listening")
@@ -247,6 +251,12 @@ def run_client(cmd, env, log):
                 if state[0] == "listening":
                     if turn["heard"]:
                         write_state("transcribing")
+                    elif turn["retap"]:
+                        # The voice server sends no "speech started" for words added to a
+                        # pending turn, so silence here proves nothing (2026-12-17: it said
+                        # "nothing heard" while the server was transcribing). Claude is
+                        # working either way: on the old request or, shortly, the new words.
+                        write_state("thinking")
                     else:
                         nothing_heard()  # tapped to send without saying anything
             elif s.startswith("TRANSCRIPT: done"):
