@@ -347,10 +347,31 @@ def start():
     log(f"claude started (model={MODEL}, reseed={needs_seed})")
 
 
+def _interrupt():
+    """Ask Claude to stop the turn it is on. The session lives on, so everything it has
+    read, run and changed so far stays in its context (checked 2026-12-17: the result
+    arrives at once, and an interrupt sent to an idle Claude does nothing)."""
+    try:
+        proc.stdin.write(json.dumps({"type": "control_request", "request_id": "int-" + uuid.uuid4().hex[:8],
+                                     "request": {"subtype": "interrupt"}}) + "\n")
+        proc.stdin.flush()
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def _discard_stale():
-    """Skip output of an interrupted earlier turn; restart if it never finishes."""
+    """End an earlier turn the learner talked over. Claude is interrupted, not restarted:
+    a restart threw away minutes of work and all but a short recap of the lesson
+    (2026-12-17). Returns True if a turn was cut short and Claude kept its context.
+    Restarting is only the fallback for a Claude that does not answer the interrupt."""
     global pending_results
-    deadline = time.time() + 6
+    if pending_results <= 0:
+        return False
+    sent = _interrupt()
+    log("interrupting the unfinished turn (claude keeps its context)" if sent
+        else "could not send an interrupt to claude")
+    deadline = time.time() + (20 if sent else 2)
     while pending_results > 0:
         try:
             ev = events.get(timeout=max(0.1, deadline - time.time()))
@@ -359,11 +380,12 @@ def _discard_stale():
         if ev is None or ev.get("type") == "__eof__" or time.time() > deadline:
             log("stale turn did not finish; restarting claude")
             start()
-            return
+            return False
         update_status(ev)
         if ev.get("type") == "result":
             pending_results -= 1
             record_usage(ev, utterance="(interrupted turn)")
+    return True
 
 
 def ask(text):
@@ -371,10 +393,20 @@ def ask(text):
     global pending_results, needs_seed, interrupt_note, ctx_saved_level
     if proc is None or proc.poll() is not None:
         start()
-    _discard_stale()
+    kept = _discard_stale()
 
     prompt = text
-    if interrupt_note:
+    if kept:
+        # Talked over mid-work: say so plainly, or Claude may redo or silently drop the job.
+        heard = history[-1][1][:200] if history else ""
+        prompt = ("(The learner tapped to speak while you were still working, so that turn was stopped "
+                  "before you finished. Nothing is lost: what you read, ran and changed is still in this "
+                  f"conversation. Of your reply they heard only: \"{heard}\". Listen to what they say now. "
+                  "If it adds to or asks about the task, answer briefly and then carry on with the unfinished "
+                  "work without redoing finished steps. If they want you to stop or do something else, do "
+                  "that instead. Learner says: )" + prompt)
+        interrupt_note = ""
+    elif interrupt_note:
         prompt = interrupt_note + prompt
         interrupt_note = ""
     if needs_seed:
