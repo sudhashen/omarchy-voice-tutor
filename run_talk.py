@@ -250,6 +250,7 @@ def run_client(cmd, env, log):
     completed = False   # reply fully generated
     playing = False     # speaker currently playing tutor audio
     had_audio = False   # this reply actually produced sound (silent turns get no beep)
+    generating = False  # a reply is still being produced (Claude may be mid-task)
     try:
         for line in p.stdout:
             tlog(line)
@@ -299,6 +300,7 @@ def run_client(cmd, env, log):
                     nothing_heard()
             elif s.startswith("ASSISTANT: <response started>"):
                 turn["replying"] = True
+                generating = True
                 completed, had_audio = False, False
                 if state[0] != "listening":
                     write_state("thinking")
@@ -312,9 +314,12 @@ def run_client(cmd, env, log):
                     beep(DELAY)
                     completed = False
                 if state[0] == "speaking":
-                    write_state("ready")
+                    # A line spoken before a step ends while Claude is still working:
+                    # that is "thinking", not "ready".
+                    write_state("thinking" if generating else "ready")
             elif s.startswith("ASSISTANT: <response completed>"):
                 completed = True
+                generating = False
                 if had_audio and not playing:  # audio already finished before generation ended
                     beep(DELAY)
                     completed = False
@@ -322,6 +327,7 @@ def run_client(cmd, env, log):
                         write_state("ready")
             elif s.startswith("ASSISTANT: <response cancelled>"):
                 completed = False
+                generating = False
                 if state[0] == "speaking":
                     write_state("ready")
     finally:

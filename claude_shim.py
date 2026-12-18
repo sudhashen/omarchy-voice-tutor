@@ -466,7 +466,16 @@ def ask(text):
                 return
             sub = ev.get("parent_tool_use_id")  # set on the helper's own events
             if t == "stream_event" and not sub:
-                d = ev.get("event", {}).get("delta", {})
+                inner = ev.get("event", {})
+                if (inner.get("type") == "content_block_start"
+                        and inner.get("content_block", {}).get("type") == "tool_use"
+                        and spoken and not spoken[-1].endswith("\n\n")):
+                    # Claude is starting a step. A paragraph break tells the voice server the
+                    # sentence said so far is complete, so it is spoken now, not after the step
+                    # (2026-12-18: "I'll run the save helper now" was heard 18 s late).
+                    spoken.append("\n\n")
+                    yield "\n\n"
+                d = inner.get("delta", {})
                 if d.get("type") == "text_delta" and d.get("text"):
                     got_delta = True  # Claude is producing text (a note or the answer)
                     say = splitter.feed(d["text"])
