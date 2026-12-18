@@ -6,3 +6,4 @@ usage.jsonl
 *.bak.*
 __pycache__/
 .venv/
+logs/
