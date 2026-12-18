@@ -1,0 +1,24 @@
+diff --git i/src/speech_to_speech/LLM/base_openai_compatible_language_model.py w/src/speech_to_speech/LLM/base_openai_compatible_language_model.py
+index 909d518..219b4fc 100644
+--- i/src/speech_to_speech/LLM/base_openai_compatible_language_model.py
++++ w/src/speech_to_speech/LLM/base_openai_compatible_language_model.py
+@@ -934,6 +934,19 @@ class BaseOpenAICompatibleHandler(BaseHandler[LLMIn, LLMOut], ABC):
+                     if cancelled:
+                         break
+                     printable_text = sentences[-1] + trailing_whitespace
++                # voice-tutor patch: a paragraph break ends the sentence in progress, so
++                # speak everything pending now instead of waiting for the next sentence
++                # (the bridge sends one when Claude starts a tool step).
++                if "\n\n" in trailing_whitespace and (printable_text.strip() or sentence_batch):
++                    if printable_text.strip():
++                        sentence_batch.append(remove_markdown(printable_text.strip()))
++                    printable_text = ""
++                    if not self._turn_allowed(turn):
++                        logger.info("LLM generation cancelled (stale speculative turn)")
++                        cancelled = True
++                        break
++                    yield from _flush(sentence_batch)
++                    sentence_batch = []
+ 
+         if not cancelled:
+             if printable_text.strip():
