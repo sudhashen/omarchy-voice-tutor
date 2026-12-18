@@ -13,7 +13,7 @@ me = SimpleNamespace(
     _turn_allowed=lambda turn: True, _chunk=lambda turn, state, text=None, **k: text,
 )
 turn = SimpleNamespace(wants_audio=True, turn_id="t", turn_revision=0)
-state = SimpleNamespace(clean_text="", history_items=[], reasoning={})
+state = SimpleNamespace(clean_text="", history_items=[], reasoning={}, tools=[])
 got = []
 
 
