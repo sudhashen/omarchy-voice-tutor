@@ -57,6 +57,28 @@ state_lock = threading.Lock()
 stopping = threading.Event()
 
 
+_print = print
+talk_log = [None]   # talk.log, opened in main(); every line gets a date and time
+
+
+def stamp():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def print(*a, **k):   # run_talk.out: timestamp every line
+    _print(stamp(), *a, **k)
+
+
+def tlog(text):
+    """One timestamped line in talk.log (client output and badge state changes)."""
+    f = talk_log[0]
+    if f:
+        try:
+            f.write(f"{stamp()} {text.rstrip()}\n"); f.flush()
+        except (OSError, ValueError):
+            pass
+
+
 def write_state(new=None):
     """Update the overlay's state file. Called from the main loop and the heartbeat
     thread, so writes are serialised; a failed write must never stop the tutor."""
@@ -64,6 +86,7 @@ def write_state(new=None):
         if stopping.is_set():
             return
         if new and new != state[0]:
+            tlog(f"STATE: {state[0]} -> {new}")
             state[0] = new
             state_since[0] = time.time()
         try:
@@ -198,12 +221,15 @@ def main():
         os.path.join(HERE, ".venv/bin/speech-to-speech"), "talk",
         "--url", URL, *MIC_MODE, "--log-transcripts", "--verbose",
     ]
-    log = open(os.path.join(HERE, "talk.log"), "w")
+    log = open(os.path.join(HERE, "talk.log"), "a")   # start.sh archives the previous run's log
+    talk_log[0] = log
+    tlog("--- client supervisor started")
     try:
         while not stopping.is_set():
             run_client(cmd, env, log)
             if stopping.is_set():
                 break
+            tlog("--- talk client ended; starting a fresh one")
             write_state("loading")  # not "ready" while there is no voice connection
             time.sleep(2)  # client ended (microphone lost, voice server switched): start a fresh one
     except KeyboardInterrupt:
@@ -226,7 +252,7 @@ def run_client(cmd, env, log):
     had_audio = False   # this reply actually produced sound (silent turns get no beep)
     try:
         for line in p.stdout:
-            log.write(line); log.flush()
+            tlog(line)
             s = line.strip()
             if s.startswith(("USER:", "ASSISTANT:")) and "<" not in s[:14]:
                 print(s, flush=True)

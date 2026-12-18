@@ -141,7 +141,7 @@ interrupt_note = ""   # tells claude how much of an interrupted reply the learne
 
 
 def log(*a):
-    print("[shim]", *a, file=sys.stderr, flush=True)
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "[shim]", *a, file=sys.stderr, flush=True)
 
 
 # --- token usage logging ----------------------------------------------------------
