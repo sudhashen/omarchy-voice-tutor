@@ -67,7 +67,24 @@ If a machine with an NVIDIA card is reachable over SSH (here: `pop-os` on Tailsc
 
 - `workstation/install-on-workstation.sh [user@host]` installs or updates it (user-level, `~/voice-tutor-server`, same commit, patches and package versions as the laptop). `workstation/bench.py` times both engines on either machine.
 - `voice-server.sh` (started by `start.sh`) picks workstation or laptop and switches if the link drops. One SSH connection carries everything; nothing listens on the network. The workstation stops its server and frees the card when the tutor stops or the laptop disappears.
-- `VOICE_SERVER=local ./start.sh` forces laptop-only. `voice-server.log` says which is in use; the server's log is `s2s.log` either way.
+- `VOICE_SERVER=local ./start.sh` forces laptop-only. `voice-server.log` says which is in use and why; the server's log is `s2s.log` either way.
+
+## Logs and troubleshooting
+
+Every log line carries a date and time, and nothing is wiped on restart.
+
+| File | What it records |
+|---|---|
+| `shim.log` | the bridge to Claude: turns, interruptions, restarts |
+| `talk.log` | the voice client's events and every badge change (`STATE: a -> b`) |
+| `run_talk.out` | what was said, and client warnings |
+| `s2s.log` | the voice server (the workstation's copy streams here too) |
+| `voice-server.log` | workstation or laptop, why the link dropped, each retry and its error |
+
+- Each start moves the previous run's logs to `logs/<start time>/`; the newest 10 runs are kept.
+- On the workstation, `~/voice-tutor-server/session.log` says when each session started and why it ended; older `server.log` files are in `logs/` there.
+- `./collect-logs.sh` gathers all of it from both machines, plus live state, processes, sleep/wake times and Tailscale status, into `logs/bundle-<date-time>/`. Run it right after something goes wrong.
+- If the workstation link drops, the tutor retries it for about 20 s, then uses the laptop and checks once a minute, switching back when the tutor is idle.
 
 ## Install
 
