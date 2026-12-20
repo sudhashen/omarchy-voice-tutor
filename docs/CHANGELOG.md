@@ -93,3 +93,8 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 16:15
 - Every sync now shows a card with the reason before publishing (user request 2026-12-20): it publishes by itself after 15 s, the user can add to the reason or hold it, and it waits for the user when no reason was given; quiet period before a sync raised to 2 minutes so one job is one card
   Files: autosync-watch.sh autosync.sh sync-answer 
+
+## 2026-12-20 16:16
+- On-screen card for every publish to GitHub: shows the reason with a 15 s countdown and Publish now / Add to the reason / Hold buttons; asks for a reason when none was given
+- (added by the user) Tested live by Claude through the same path the card buttons use
+  Files: overlay.qml 

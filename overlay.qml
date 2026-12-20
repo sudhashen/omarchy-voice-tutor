@@ -40,9 +40,10 @@ PanelWindow {
     margins.bottom: 28
     implicitWidth: Math.max(pill.width, card.visible ? card.width : 0, notesBox.visible ? notesBox.width : 0,
                             statusBar.visible ? statusBar.width : 0, pwCard.visible ? pwCard.width : 0,
-                            noticeCard.visible ? noticeCard.width : 0)
+                            noticeCard.visible ? noticeCard.width : 0, syncCard.visible ? syncCard.width : 0)
     implicitHeight: pill.height + (card.visible ? card.height + 10 : 0)
                     + (noticeCard.visible ? noticeCard.height + 10 : 0)
+                    + (syncCard.visible ? syncCard.height + 10 : 0)
                     + (pwCard.visible ? pwCard.height + 10 : 0)
                     + (notesBox.visible ? notesBox.height + 10 : 0)
                     + (statusBar.visible ? statusBar.height + 8 : 0)
@@ -56,7 +57,7 @@ PanelWindow {
     // Bound to the data, NOT to card.visible etc: a child of a hidden window always reports
     // visible == false, so the window could never show itself again (2026-12-20: an approval
     // waited unseen and the tutor looked stuck on "thinking").
-    visible: showPill || approval !== null || askpass !== null || notice !== null
+    visible: showPill || approval !== null || askpass !== null || notice !== null || syncReview !== null
              || (notes.length > 0 && (tutorState === "thinking" || tutorState === "speaking"))
     property string server: ""   // "workstation" or "laptop" (written by voice-server.sh)
     property real now: Date.now() / 1000
@@ -108,7 +109,32 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "voice-tutor"
     // Take the keyboard only while the sudo password card is open.
-    WlrLayershell.keyboardFocus: win.askpass ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    // ... or while the user has chosen to type on the "publishing" card.
+    WlrLayershell.keyboardFocus: (win.askpass || win.syncTyping) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    // A change about to be published to GitHub with its reason (written by autosync.sh), or null.
+    property var syncReview: null
+    property bool syncTyping: false
+    property string syncAnswered: ""   // hide the card at once after answering
+    readonly property string syncAnswer: Quickshell.env("HOME") + "/claude/tutor/sync-answer"
+    function answerSync(action, text) {
+        if (!win.syncReview) return
+        syncProc.command = text ? [win.syncAnswer, action, text] : [win.syncAnswer, action]
+        syncProc.running = true
+        if (action !== "hold") { win.syncAnswered = win.syncReview.id; win.syncReview = null; win.syncTyping = false }
+    }
+    function startTyping() {   // stop the countdown first, then take the keyboard
+        if (win.syncReview && !win.syncReview.held && win.syncReview.mode === "review") win.answerSync("hold", "")
+        win.syncTyping = true
+        syncInput.forceActiveFocus()
+    }
+    Process { id: syncProc }
+    FileView {
+        id: syncFile
+        path: Quickshell.env("HOME") + "/.local/state/voice-tutor/sync-review.json"
+        blockLoading: true
+        printErrors: false
+    }
 
     // Pending sudo password request (written by ./askpass), or null.
     property var askpass: null
@@ -210,6 +236,14 @@ PanelWindow {
                 win.approval = null
             }
             win.now = Date.now() / 1000
+            syncFile.reload()
+            try {
+                const r = JSON.parse((syncFile.text() || "").trim() || "null")
+                win.syncReview = (r && r.id !== win.syncAnswered) ? r : null
+            } catch (e) {
+                win.syncReview = null
+            }
+            if (win.syncReview === null && win.syncTyping) { win.syncTyping = false; syncInput.text = "" }
             noticeFile.reload()
             try {
                 const n = JSON.parse((noticeFile.text() || "").trim() || "null")
@@ -323,6 +357,123 @@ PanelWindow {
                     text: "or say yes / no"
                     color: "#9ba3ad"
                     font.pixelSize: 12
+                }
+            }
+        }
+    }
+
+    // "Publishing to GitHub": the reason for a change, shown before it is published.
+    // With a reason it publishes by itself when the countdown ends; with none it waits for one.
+    Rectangle {
+        id: syncCard
+        readonly property bool need: !!win.syncReview && win.syncReview.mode === "need"
+        readonly property bool held: !!win.syncReview && win.syncReview.held
+        readonly property int secsLeft: win.syncReview ? Math.max(0, Math.ceil(win.syncReview.deadline - win.now)) : 0
+        visible: win.syncReview !== null && win.askpass === null
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: card.visible ? card.top : noticeCard.visible ? noticeCard.top
+                        : notesBox.visible ? notesBox.top : statusBar.visible ? statusBar.top : pill.top
+        anchors.bottomMargin: 10
+        width: 680
+        height: syncCol.implicitHeight + 28
+        radius: 12
+        color: "#f7161b22"
+        border.color: need ? "#d29922" : held ? "#8b949e" : "#388bfd"
+        border.width: need ? 2 : 1
+
+        Column {
+            id: syncCol
+            anchors.centerIn: parent
+            width: syncCard.width - 36
+            spacing: 8
+
+            Text {
+                width: parent.width
+                text: syncCard.need ? "A change to the tutor has no reason. Why was it made?"
+                    : syncCard.held ? "On hold: not published to GitHub until you say so"
+                    : "Publishing to GitHub in " + syncCard.secsLeft + " s, with this reason"
+                color: syncCard.need ? "#d29922" : syncCard.held ? "#c9d1d9" : "#58a6ff"
+                font.pixelSize: 13
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
+            Text {
+                width: parent.width
+                visible: !syncCard.need
+                textFormat: Text.PlainText
+                text: win.syncReview ? (win.syncReview.why || "") : ""
+                color: "#e6edf3"
+                font.pixelSize: 15
+                wrapMode: Text.Wrap
+                maximumLineCount: 7
+                elide: Text.ElideRight
+            }
+            Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: win.syncReview ? (win.syncReview.count + (win.syncReview.count === 1 ? " file: " : " files: ") + win.syncReview.files)
+                                       + (syncCard.need && syncCard.secsLeft > 0 ? "\nIf nobody answers, a guessed reason is used in "
+                                          + Math.ceil(syncCard.secsLeft / 60) + " min." : "") : ""
+                color: "#9ba3ad"
+                font.family: "monospace"
+                font.pixelSize: 11
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 4
+                elide: Text.ElideRight
+            }
+            Rectangle {
+                visible: win.syncTyping
+                width: parent.width
+                height: 36
+                radius: 8
+                color: "#0d1117"
+                border.color: "#58a6ff"
+                border.width: 1
+                TextInput {
+                    id: syncInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: "#e6edf3"
+                    font.pixelSize: 14
+                    clip: true
+                    maximumLength: 500
+                    function send() { const t = text.trim(); if (t) { text = ""; win.answerSync("add", t) } }
+                    Keys.onReturnPressed: send()
+                    Keys.onEnterPressed: send()
+                    Keys.onEscapePressed: { text = ""; win.syncTyping = false }
+                }
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: syncInput.text === ""
+                    text: syncCard.need ? "Type the reason, then Enter (Esc to stop typing)"
+                                        : "Type what to add, then Enter (Esc to stop typing)"
+                    color: "#6e7681"
+                    font.pixelSize: 13
+                }
+            }
+            Row {
+                spacing: 10
+                Repeater {
+                    model: [
+                        { label: "Publish now", act: "ok", show: !syncCard.need, bg: "#238636", hover: "#2ea043" },
+                        { label: syncCard.need ? "Type the reason" : "Add to the reason", act: "type", show: !win.syncTyping, bg: "#1f6feb", hover: "#388bfd" },
+                        { label: "Hold", act: "hold", show: !syncCard.need && !syncCard.held, bg: "#30363d", hover: "#484f58" }
+                    ]
+                    Rectangle {
+                        required property var modelData
+                        visible: modelData.show
+                        width: btnText.implicitWidth + 26; height: 30; radius: 8
+                        color: btnMouse.containsMouse ? modelData.hover : modelData.bg
+                        Text { id: btnText; anchors.centerIn: parent; color: "white"; font.bold: true
+                               font.pixelSize: 13; text: modelData.label }
+                        MouseArea { id: btnMouse; anchors.fill: parent; hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: modelData.act === "type" ? win.startTyping() : win.answerSync(modelData.act, "") }
+                    }
                 }
             }
         }
