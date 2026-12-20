@@ -49,3 +49,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 - Most actions now run without asking: only deletes, secrets, anything leaving the machine, software installs and session-ending commands ask, and sudo / recursive delete / disk tools need a key press (user decision 2026-12-20: approving every command was friction without safety)
 - Approval card now leads with the plain-language reason and shows the command as small print; a "doing this now" card shows free actions; changed files are backed up automatically and every action is logged (./actions)
   Files: README.md claude_shim.py collect-logs.sh tests/run.sh voice_prompt.md actions 
+
+## 2026-12-20 15:34
+- (no reason recorded)
+  Files: tests/test_policy_live.sh 
