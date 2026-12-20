@@ -25,5 +25,10 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
   Files: overlay.qml 
 
 ## 2026-12-20 15:24
-- (no reason recorded)
+- Fix: approval card never appeared after the 15:21 change, so the tutor sat on "thinking" waiting for an Allow nobody could see. The window's visibility was tied to its own cards' visibility, which is always false while the window is hidden; it is now tied to the data (pending approval, password prompt, notes). Fixed from a Claude Code session; backup overlay.qml.bak.20261220.
   Files: overlay.qml 
+
+## 2026-12-20 15:25
+- Record the reason for the overlay visibility fix in the changelog
+- The 15:24 sync had no reason; the approval card could not appear because the window visibility depended on its own hidden cards.
+  Files: docs/CHANGELOG.md docs/WHY-PENDING.txt 
