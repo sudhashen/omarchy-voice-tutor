@@ -28,6 +28,16 @@ REVIEW=$STATE/sync-review.json
 DECISION=$STATE/sync-review.decision
 mkdir -p "$STATE"
 
+# For the bar: how many changes reached GitHub today, and where to look at them.
+# Written on every exit of this script; the bar shows 0 once the date is no longer today.
+sync_status() {
+  local url n
+  url=$(git remote get-url origin 2>/dev/null | sed -E 's#^git@github\.com:#https://github.com/#; s#\.git$##')
+  n=$(git log origin/main --since=midnight --oneline 2>/dev/null | wc -l)
+  printf '{"date": "%s", "today": %s, "url": "%s/commits/main"}\n' "$(date +%F)" "$n" "$url" > "$STATE/sync-status.json"
+}
+trap sync_status EXIT
+
 overlay_up() { [ -z "${AUTOSYNC_NO_REVIEW:-}" ] && { [ -n "${AUTOSYNC_FAKE_OVERLAY:-}" ] || pgrep -f 'qs -p .*tutor/overlay\.qml' >/dev/null; }; }
 
 put_review() {   # mode deadline held

@@ -18,6 +18,16 @@ BarWidget {
   WatchedFile { id: holdFile; path: Quickshell.env("HOME") + "/.local/state/voice-tutor/sync-hold.json" }
   readonly property var hold: { try { return JSON.parse(String(holdFile.text).trim() || "{}") } catch (e) { return {} } }
   readonly property int held: hold.count || 0
+  // Also from autosync.sh: changes published to GitHub today, and the page that lists them.
+  WatchedFile { id: syncFile; path: Quickshell.env("HOME") + "/.local/state/voice-tutor/sync-status.json" }
+  readonly property var sync: { try { return JSON.parse(String(syncFile.text).trim() || "{}") } catch (e) { return {} } }
+  readonly property string today: Qt.formatDate(new Date(now * 1000), "yyyy-MM-dd")
+  readonly property int pushedToday: sync.date === today ? (sync.today || 0) : 0
+  readonly property var git: ({ t: "git " + pushedToday, c: pushedToday > 0 ? cBlue : cQuiet, link: true })
+  function openGitHub() {   // only ever a github.com address made of plain characters
+    var u = String(sync.url || "")
+    if (/^https:\/\/github\.com\/[A-Za-z0-9._\/-]+$/.test(u)) root.bar.run("xdg-open '" + u + "'")
+  }
 
   property real now: Date.now() / 1000
   // When the tutor restarts, its folder is deleted and made again, and a file watch does not
@@ -76,6 +86,7 @@ BarWidget {
   // The coloured pieces of the label, left to right.
   readonly property var parts: {
     var need = held > 0 ? [{ t: held + (held === 1 ? " change needs" : " changes need") + " a reason", c: cWarn }] : []
+    need = [git].concat(need)
     if (!alive) return [{ t: names.off, c: cQuiet }].concat(need)
     var p = [{ t: names[tutorState] || tutorState, c: stateColor }]
     if (serverLabel) p.push({ t: serverLabel, c: server === "laptop" ? cWarn : cPlain })
@@ -106,12 +117,18 @@ BarWidget {
         font.family: button.fontFamily
         font.pixelSize: button.fontSize
         renderType: Text.NativeRendering
+        font.underline: !!modelData.link && linkMouse.containsMouse
+        MouseArea {   // "git N" opens GitHub; every other word talks to the tutor
+          id: linkMouse
+          anchors.fill: parent
+          anchors.margins: -4
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: modelData.link ? root.openGitHub()
+                                    : root.bar.run(Quickshell.env("HOME") + "/claude/tutor/ptt toggle")
+        }
       }
     }
-  }
-  MouseArea {   // the words are clickable too
-    anchors.fill: row
-    onClicked: root.bar.run(Quickshell.env("HOME") + "/claude/tutor/ptt toggle")
   }
 
   BarIconButton {
@@ -131,6 +148,7 @@ BarWidget {
         + "\nWeek usage " + (root.status.week || 0) + "%, resets in " + root.timeLeft(root.status.week_reset)
         + (root.status.apify_usd !== undefined ? "\nApify this month $" + root.status.apify_usd.toFixed(2) + " of $" + (root.status.apify_cap || 5) : "")
         + (root.held > 0 ? "\nNot yet on GitHub, no reason given: " + (root.hold.files || "") : "")
+        + "\nPublished to GitHub today: " + root.pushedToday + " (click \"git\" to open GitHub)"
         + "\nClick to talk or send"
     onPressed: function(b) { root.bar.run(Quickshell.env("HOME") + "/claude/tutor/ptt toggle") }
   }

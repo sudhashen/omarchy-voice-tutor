@@ -102,3 +102,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 16:16
 - Document the publish card in README and AGENTS.md, and restart the watcher so the 2-minute quiet period applies
   Files: AGENTS.md README.md 
+
+## 2026-12-20 16:28
+- Bar shows how many changes were published to GitHub today (even zero), and clicking that number opens the tutor's GitHub history (user request 2026-12-20)
+  Files: README.md autosync.sh bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
