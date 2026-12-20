@@ -11,3 +11,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 - Overlay status line shows whether speech runs on the workstation GPU or the laptop, so a silent fallback is visible
 - New top-bar widget (dhashen.voicetutor, in ~/.config/omarchy/plugins) shows tutor state, speech server, model, context and usage; frees the bottom of the screen
   Files:  
+
+## 2026-12-20 15:19
+- Fix autosync listing zero files when only docs change
+  Files: autosync.sh 

@@ -19,6 +19,7 @@ if [ -n "$(git status --porcelain)" ]; then
   [ -f "$CHANGELOG" ] || printf '# Changelog\n\nEvery change with the reason behind it, newest last. See HISTORY.md for the story.\n' > "$CHANGELOG"
 
   files=$(git status --porcelain | grep -v -E "$PENDING|$CHANGELOG" | sed 's/^...//' | head -12)
+  [ -n "$files" ] || files=$(git status --porcelain | sed 's/^...//' | head -12)   # only docs changed
   nfiles=$(echo "$files" | grep -c .)
   why=""
   [ -s "$PENDING" ] && why=$(grep -v '^[[:space:]]*$' "$PENDING")
