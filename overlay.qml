@@ -51,7 +51,11 @@ PanelWindow {
     // Set true to bring the always-on bottom pill back.
     property bool showPill: false
     // The window exists only while there is a card or notes to show.
-    visible: showPill || card.visible || pwCard.visible || notesBox.visible
+    // Bound to the data, NOT to card.visible etc: a child of a hidden window always reports
+    // visible == false, so the window could never show itself again (2026-12-20: an approval
+    // waited unseen and the tutor looked stuck on "thinking").
+    visible: showPill || approval !== null || askpass !== null
+             || (notes.length > 0 && (tutorState === "thinking" || tutorState === "speaking"))
     property string server: ""   // "workstation" or "laptop" (written by voice-server.sh)
     property real now: Date.now() / 1000
 
