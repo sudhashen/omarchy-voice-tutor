@@ -57,9 +57,10 @@ BarWidget {
   readonly property string usage: {
     if (!alive) return ""
     var p = []
-    if (status.ctx) p.push("ctx " + pct(status.ctx, status.ctx_size || 200000) + "%")
+    p.push("ctx " + pct(status.ctx, status.ctx_size || 200000) + "%")
     if (status.five !== undefined) p.push("5h " + status.five + "%")
     if (status.week !== undefined) p.push("wk " + status.week + "%")
+    if (status.apify_usd !== undefined) p.push("apify $" + status.apify_usd.toFixed(2) + "/" + (status.apify_cap || 5))
     return p.join(" ")
   }
   readonly property string label: !alive ? names.off
@@ -85,6 +86,7 @@ BarWidget {
         + "\nContext: " + (root.status.ctx || 0) + " / " + (root.status.ctx_size || 0) + " tokens"
         + "\n5 hour usage " + (root.status.five || 0) + "%, resets in " + root.timeLeft(root.status.five_reset)
         + "\nWeek usage " + (root.status.week || 0) + "%, resets in " + root.timeLeft(root.status.week_reset)
+        + (root.status.apify_usd !== undefined ? "\nApify this month $" + root.status.apify_usd.toFixed(2) + " of $" + (root.status.apify_cap || 5) : "")
         + "\nClick to talk or send"
     onPressed: function(b) { root.bar.run(Quickshell.env("HOME") + "/claude/tutor/ptt toggle") }
   }

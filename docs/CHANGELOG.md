@@ -65,3 +65,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:49
 - Bar lost the context / 5-hour / week figures after every restart because the status file sat in the run folder that stop.sh deletes: a second copy is now kept in ~/.local/state and written at start. Context always shows (0% on a new session). Apify month-to-date spend added to the bar and tooltip (read at start and after turns, at most every 10 min).
   Files: claude_shim.py 
+
+## 2026-12-20 15:50
+- (no reason recorded)
+  Files: bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
