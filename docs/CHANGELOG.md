@@ -57,3 +57,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:35
 - (no reason recorded)
   Files: tests/test_policy_live.sh 
+
+## 2026-12-20 15:44
+- Bar widget said "Tutor off" after every tutor restart: its file watches did not survive the run folder being deleted and recreated, so it now re-reads while the heartbeat is stale. Also fixed two errors in it (colours from the theme palette; a function named "left" clashed with a built-in). A copy of the plugin is now kept in bar-plugin/.
+  Files: bar-plugin/ 

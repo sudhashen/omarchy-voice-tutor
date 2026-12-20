@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "dhashen.voicetutor",
+  "name": "Voice tutor",
+  "version": "1.0.0",
+  "author": "sudhashen",
+  "description": "Voice tutor state, speech server (workstation or laptop), model, context and usage",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "VoiceTutor.qml" },
+  "barWidget": {
+    "displayName": "Voice tutor",
+    "description": "Voice tutor state, speech server, model, context and usage",
+    "category": "AI",
+    "allowMultiple": false
+  }
+}
