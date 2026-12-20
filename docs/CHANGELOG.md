@@ -5,3 +5,9 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:18
 - (no reason recorded)
   Files: autosync.sh docs/HISTORY.md 
+
+## 2026-12-20 15:18
+- Show why each change was made: commit messages now carry the reason, plus a changelog and a project history
+- Overlay status line shows whether speech runs on the workstation GPU or the laptop, so a silent fallback is visible
+- New top-bar widget (dhashen.voicetutor, in ~/.config/omarchy/plugins) shows tutor state, speech server, model, context and usage; frees the bottom of the screen
+  Files:  
