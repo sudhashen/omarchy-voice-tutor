@@ -5,7 +5,7 @@
 # is running is not lost (2026-12-20: the old loop only listened between runs and missed those).
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 QUIET=${AUTOSYNC_QUIET_SECS:-120}
-EXCLUDE='(^|/)(\.git|__pycache__|\.venv)(/|$)|\.(log|out|bak)(\.|$)|usage\.jsonl'
+EXCLUDE='(^|/)(logs|\.git|__pycache__|\.venv)(/|$)|\.(log|out|bak)(\.|$)|usage\.jsonl'
 
 # Sync once at start-up to catch anything made while the watcher was off.
 ./autosync.sh

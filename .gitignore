@@ -7,3 +7,4 @@ usage.jsonl
 __pycache__/
 .venv/
 logs/
+sounds-local/

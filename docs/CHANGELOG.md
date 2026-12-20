@@ -106,3 +106,9 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 16:28
 - Bar shows how many changes were published to GitHub today (even zero), and clicking that number opens the tutor's GitHub history (user request 2026-12-20)
   Files: README.md autosync.sh bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
+
+## 2026-12-20 16:50
+- Prompt sound replaced with the user's own chirp clip (user request 2026-12-20). The clip is kept in a git-ignored folder because this repository is public and the clip is not ours to publish; the original beep stays as the default
+- User wanted audible confirmation when the microphone opens (Right Ctrl tap) and when speech is sent, so added two short soft ticks; the your-turn chirp is unchanged.
+- Changes were never published because the tutor's own log files kept resetting the two-minute quiet timer; the watcher now ignores the logs folder.
+  Files: .gitignore README.md approval_mcp.py autosync-watch.sh run_talk.py make_ticks.py tick_open.wav tick_send.wav 

@@ -113,8 +113,11 @@ def ask_user(tool, inp):
                       "summary": (f"Run command: {c['command']}" if tool == "Bash" else c["title"]),
                       "detail": c["title"] if tool == "Bash" else "", "level": level, "since": int(time.time())})
     log(f"asking [{c['tier']}: {c['why']}]: {c['title']} | {c['command'][:160]}")
-    if PLAYER and os.path.exists(os.path.join(HERE, "beep.wav")):
-        subprocess.Popen([PLAYER, os.path.join(HERE, "beep.wav")],
+    beep = os.path.join(HERE, "sounds-local", "beep.wav")   # the user's own sound, if any
+    if not os.path.exists(beep):
+        beep = os.path.join(HERE, "beep.wav")
+    if PLAYER and os.path.exists(beep):
+        subprocess.Popen([PLAYER, beep],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     decision, note, via = "deny", "No answer from the user in time.", "timeout"

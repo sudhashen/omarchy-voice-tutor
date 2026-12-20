@@ -100,6 +100,10 @@ Decided 2026-12-20: asking for every command was friction without safety. The li
 - `VOICE_POLICY=ask-all ./start.sh` brings back "ask for everything".
 - Limits: rules match on the command text, so a script file can do things the rules cannot see; and backups cover files named in the command, not everything a program may touch.
 
+## Your own prompt sound
+
+Put a WAV at `sounds-local/beep.wav` and the tutor uses it for the "ready" and "approval needed" sound. That folder is not published to GitHub (this repository is public), so the built-in `beep.wav` stays the default for anyone else.
+
 ## Logs and troubleshooting
 
 Every log line carries a date and time, and nothing is wiped on restart.

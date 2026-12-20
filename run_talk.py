@@ -24,7 +24,10 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BEEP = os.path.join(HERE, "beep.wav")
+# Your own prompt sound goes in sounds-local/beep.wav (not published); else the built-in beep.
+BEEP = os.path.join(HERE, "sounds-local", "beep.wav")
+if not os.path.exists(BEEP):
+    BEEP = os.path.join(HERE, "beep.wav")
 DELAY = float(os.environ.get("BEEP_DELAY", "0.3"))
 PLAYER = shutil.which("pw-play") or shutil.which("paplay")
 URL = os.environ.get("S2S_URL", "ws://127.0.0.1:8765/v1/realtime")
@@ -145,6 +148,10 @@ def play(path, delay=0.0):
 
 def beep(delay=0.0):
     play(BEEP, delay)
+
+
+TICK_OPEN = os.path.join(HERE, "tick_open.wav")   # mic opened: short rising tick
+TICK_SEND = os.path.join(HERE, "tick_send.wav")   # sent: short falling tick
 
 
 def nothing_heard():
@@ -269,6 +276,7 @@ def run_client(cmd, env, log):
                 turn["heard"], turn["replying"] = False, False
                 turn["opened"], turn["spoke_for"] = time.time(), 0.0
                 write_state("listening")
+                play(TICK_OPEN)
             elif "SPEECH: started" in s:
                 if state[0] == "listening":
                     turn["heard"] = True
@@ -276,6 +284,8 @@ def run_client(cmd, env, log):
             elif "MIC: closed" in s:
                 if turn["opened"]:
                     turn["spoke_for"] = time.time() - turn["opened"]
+                if state[0] == "listening" and (turn["heard"] or turn["retap"]):
+                    play(TICK_SEND)
                 if state[0] == "listening":
                     if turn["heard"]:
                         write_state("transcribing")
