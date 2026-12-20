@@ -15,3 +15,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:19
 - Fix autosync listing zero files when only docs change
   Files: autosync.sh 
+
+## 2026-12-20 15:20
+- (no reason recorded)
+  Files: overlay.qml 

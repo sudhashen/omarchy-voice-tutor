@@ -448,7 +448,7 @@ PanelWindow {
     // Always-on plan status, like the terminal's status line.
     Rectangle {
         id: statusBar
-        visible: win.statusText !== "" && win.tutorState !== "loading"
+        visible: win.showPill && win.statusText !== "" && win.tutorState !== "loading"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: pill.top
         anchors.bottomMargin: 8
@@ -472,10 +472,11 @@ PanelWindow {
 
     Rectangle {
         id: pill
+        visible: win.showPill
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         width: row.implicitWidth + 32
-        height: 44
+        height: win.showPill ? 44 : 0
         radius: height / 2
         color: "#e6161b22"
         border.color: win.look.color
