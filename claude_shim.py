@@ -83,6 +83,8 @@ EXPERT = {
                "up automatically. Deleting with rm, secrets, ssh, sending data out, git push and software installs "
                "wait for the user's OK; delete with `gio trash` instead of rm. Never use sudo unless the task says "
                "they asked for it. "
+               "Before changing any file in ~/claude/tutor, run `~/claude/tutor/why \"<one plain sentence saying "
+               "why>\"` first; its sync will not publish a change without a reason. "
                "You cannot talk to the user. Finish with a short plain-English report for the tutor: "
                "what you found, what you changed and why, whether it worked, and anything the user "
                "still needs to do."),

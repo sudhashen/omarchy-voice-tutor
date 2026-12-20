@@ -1,46 +1,91 @@
 #!/usr/bin/env bash
 # Auto-commit and push the voice tutor repo. Run by autosync.timer / the inotify watcher.
 #
-# Commit messages explain WHY, not just when:
-#   - Whoever changes something (you or Claude) appends a line to docs/WHY-PENDING.txt:
-#         <short reason, one line>
-#     (Claude does this in the same turn as the change, so it is repeatable, not remembered.)
-#   - This script turns those lines into the commit message body, lists the changed files,
-#     appends the entries to docs/CHANGELOG.md with the date, and empties the pending file.
-#   - With nothing pending, the message says so and lists the files, so gaps are visible.
+# THE RULE (enforced here, so it holds for any assistant or person): no change is
+# published without a reason.
+#   - Before editing, whoever makes the change runs   ./why "one line saying why"
+#     (or appends a line to docs/WHY-PENDING.txt). AGENTS.md / CLAUDE.md tell assistants so.
+#   - With a reason waiting, this script commits: the reason is the message, the files are
+#     listed, docs/CHANGELOG.md gets a dated entry, the pending file is emptied.
+#   - With NO reason, the change is HELD: nothing is committed, the top bar shows
+#     "N changes need a reason", and this script is called again after HOLD_SECS.
+#   - Still no reason by then: a model reads the change and writes one, marked "(inferred)",
+#     so the GitHub backup never stalls. An inferred reason says what changed and guesses why.
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
 PENDING=docs/WHY-PENDING.txt
 CHANGELOG=docs/CHANGELOG.md
+HOLD_SECS=${AUTOSYNC_HOLD_SECS:-600}
+STATE=${AUTOSYNC_STATE_DIR:-$HOME/.local/state/voice-tutor}
+HOLD=$STATE/sync-hold.json          # read by the bar widget; outside the repo so it is not watched
+mkdir -p "$STATE"
 
-if [ -n "$(git status --porcelain)" ]; then
+infer_why() {   # one line from a model; falls back to a plain file list
+  local out=""
+  if [ -z "${AUTOSYNC_NO_MODEL:-}" ] && command -v claude >/dev/null; then
+    out=$( { git status --porcelain | head -30; git diff HEAD --stat | tail -n 1; git diff HEAD | head -c 14000; } |
+      timeout 90 claude -p --model haiku --tools "" --strict-mcp-config --setting-sources "" \
+        "This is an uncommitted change to a voice-assistant program. Nobody recorded why it was made. Reply with ONE plain sentence, at most 200 characters, no markdown: what changed and the most likely purpose. Do not mention that you are guessing." 2>/dev/null |
+      tr '\n' ' ' | cut -c1-240)
+  fi
+  [ -n "$out" ] && echo "(inferred) $out" || echo "(inferred, no model available) Changed: $(echo "$files" | tr '\n' ' ' | cut -c1-160)"
+}
+
+changes=$(git status --porcelain)
+real=$(echo "$changes" | grep -v -E "$PENDING|$CHANGELOG" | grep .)
+why=""
+[ -s "$PENDING" ] && why=$(grep -v '^[[:space:]]*$' "$PENDING")
+
+if [ -z "$real" ] && [ -n "$why" ] && [ -z "$(echo "$changes" | grep "$CHANGELOG")" ]; then
+  :   # only a reason so far, written ahead of the edit it explains: keep it for that edit
+elif [ -n "$changes" ]; then
   mkdir -p docs
   [ -f "$CHANGELOG" ] || printf '# Changelog\n\nEvery change with the reason behind it, newest last. See HISTORY.md for the story.\n' > "$CHANGELOG"
 
-  files=$(git status --porcelain | grep -v -E "$PENDING|$CHANGELOG" | sed 's/^...//' | head -12)
-  [ -n "$files" ] || files=$(git status --porcelain | sed 's/^...//' | head -12)   # only docs changed
+  files=$(echo "$real" | sed 's/^...//' | head -12)
+  [ -n "$files" ] || files=$(echo "$changes" | sed 's/^...//' | head -12)   # only docs changed
   nfiles=$(echo "$files" | grep -c .)
-  why=""
-  [ -s "$PENDING" ] && why=$(grep -v '^[[:space:]]*$' "$PENDING")
 
-  if [ -n "$why" ]; then
-    subject=$(echo "$why" | head -1 | cut -c1-70)
-  else
-    subject="Auto-sync $(date '+%Y-%m-%d %H:%M') (no reason recorded)"
+  if [ -z "$why" ] && [ -n "$real" ]; then
+    now=$(date +%s)
+    since=$(sed -n 's/.*"since": *\([0-9]*\).*/\1/p' "$HOLD" 2>/dev/null)
+    if [ -z "$since" ]; then
+      since=$now
+      # wake up again when the hold runs out (nothing changes in the folder to trigger us)
+      systemd-run --user --quiet --collect --on-active="$((HOLD_SECS + 5))" \
+        --setenv=AUTOSYNC_HOLD_SECS="$HOLD_SECS" "$(readlink -f "$0")" 2>/dev/null || true
+    fi
+    if [ $((now - since)) -lt "$HOLD_SECS" ]; then
+      printf '{"since": %s, "count": %s, "files": "%s"}\n' "$since" "$nfiles" \
+        "$(echo "$files" | tr '\n' ' ' | tr -d '"\\' | cut -c1-200)" > "$HOLD"
+      echo "autosync: holding $nfiles changed file(s): no reason given (./why \"...\")" >&2
+      exit 0
+    fi
+    why=$(infer_why)
   fi
+  echo '{"count": 0}' > "$HOLD"   # the file always exists, so the bar can watch it
+  [ -n "$why" ] || why="Notes and changelog updated"
+  subject=$(echo "$why" | head -1 | cut -c1-70)
 
+  keep_pending=$(cat "$PENDING" 2>/dev/null); keep_log=$(cat "$CHANGELOG")
   {
     echo
     echo "## $(date '+%Y-%m-%d %H:%M')"
-    if [ -n "$why" ]; then echo "$why" | sed 's/^/- /'; else echo "- (no reason recorded)"; fi
+    echo "$why" | sed 's/^/- /'
     echo "  Files: $(echo "$files" | tr '\n' ' ')"
   } >> "$CHANGELOG"
   : > "$PENDING"
 
-  msg=$(printf '%s\n\nWhy:\n%s\n\nFiles (%s):\n%s\n' "$subject" "${why:-(no reason recorded)}" "$nfiles" "$files")
+  msg=$(printf '%s\n\nWhy:\n%s\n\nFiles (%s):\n%s\n' "$subject" "$why" "$nfiles" "$files")
   git add -A
-  git commit -q -m "$msg" || exit 1
+  if ! git commit -q -m "$msg"; then   # never lose a reason because a commit failed
+    printf '%s\n' "$keep_log" > "$CHANGELOG"; printf '%s\n' "$keep_pending" > "$PENDING"
+    echo "autosync: commit failed; reason kept" >&2
+    exit 1
+  fi
+else
+  echo '{"count": 0}' > "$HOLD"   # the file always exists, so the bar can watch it
 fi
 
 # Push if we are ahead of GitHub.

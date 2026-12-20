@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Record WHY a change to the tutor is being made. Run it BEFORE the first edit:
+#     ./why "Bar showed Tutor off after a restart; make it re-read its files"
+# The sync (autosync.sh) will not publish a change without a reason.
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+[ -n "$*" ] || { echo 'usage: ./why "one line saying why this change is being made"' >&2; exit 1; }
+mkdir -p docs && printf '%s\n' "$*" | tr '\n' ' ' | sed 's/ *$/\n/' >> docs/WHY-PENDING.txt && echo "reason recorded"

@@ -69,6 +69,15 @@ If a machine with an NVIDIA card is reachable over SSH (here: `pop-os` on Tailsc
 - `voice-server.sh` (started by `start.sh`) picks workstation or laptop and switches if the link drops. One SSH connection carries everything; nothing listens on the network. The workstation stops its server and frees the card when the tutor stops or the laptop disappears.
 - `VOICE_SERVER=local ./start.sh` forces laptop-only. `voice-server.log` says which is in use and why; the server's log is `s2s.log` either way.
 
+## Every change carries its reason
+
+Decided 2026-12-20. This holds for any assistant or person, because the sync enforces it:
+
+- Before editing, run `./why "one line saying why"`. `AGENTS.md` (read by most coding assistants), `CLAUDE.md` and `GEMINI.md` say so.
+- `autosync.sh` will not publish a change that has no reason. It holds it, and the top bar shows "N changes need a reason".
+- After 10 minutes with no reason, a model reads the change and writes one, marked "(inferred)", so the GitHub backup never stalls. An inferred reason describes what changed and guesses why.
+- Reasons become the commit message and a dated entry in `docs/CHANGELOG.md`.
+
 ## What runs without asking
 
 Decided 2026-12-20: asking for every command was friction without safety. The line is
