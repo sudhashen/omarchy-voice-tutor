@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Approval channel for the voice assistant: a tiny MCP server (stdio, no deps).
 
-Claude Code (headless) calls the `approve` tool whenever an action needs permission
-(--permission-prompt-tool mcp__voice__approve). We publish the request to
+Claude Code (headless) calls the `approve` tool for every action that is not a plain
+look-up (--permission-prompt-tool mcp__voice__approve). policy.py sorts it:
+  free  runs at once: files it changes are backed up, a card says what and why, it is logged
+  ask   Allow / Deny on the overlay, by key, click or a spoken yes/no
+  key   Allow / Deny by key or click only (sudo, disk tools, recursive delete)
+For ask and key we publish the request to
 $XDG_RUNTIME_DIR/voice-tutor/approval.json, which the overlay shows with Allow/Deny
 buttons, then wait for a decision written by:
   - the overlay buttons or Super+Alt+Y / Super+Alt+N   (./approve yes|no)
@@ -25,56 +29,95 @@ TIMEOUT = float(os.environ.get("APPROVAL_TIMEOUT", "180"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLAYER = shutil.which("pw-play") or shutil.which("paplay")
 
-# Actions that must be confirmed by key/click, never by voice alone.
-DANGER = re.compile(
-    r"\b(rm|rmdir|shred|dd|mkfs\w*|fdisk|parted|wipefs|sudo|pkexec|su|doas|chmod\s+-R|chown|"
-    r"kill|pkill|killall|reboot|shutdown|poweroff|systemctl|pacman|yay|paru|omarchy\s+(pkg|refresh|reinstall|update)|"
-    r"git\s+(push|reset|clean|rebase|checkout\s+--|branch\s+-D)|curl|wget|ssh|scp|rsync|mv)\b"
-    r"|>\s*[/~]|\|\s*(sh|bash|zsh)\b"
-)
-SENSITIVE_PATH = re.compile(r"(^/(etc|usr|boot|var|opt)/)|(/\.ssh/)|(/\.gnupg/)|(\.env$)")
+import policy  # the rules: which actions run freely, which ask, which need a key press
+
+STATE_DIR = os.path.expanduser("~/.local/state/voice-tutor")
+BACKUP_DIR = os.path.join(STATE_DIR, "backups")          # undo copies of files changed without asking
+ACTIONS = os.environ.get("VOICE_ACTIONS_FILE") or os.path.join(HERE, "logs", "actions.jsonl")
+NOTICE = os.path.join(RUN_DIR, "notice.json")            # the "doing this now" card for free actions
+ASK_ALL = os.environ.get("VOICE_POLICY") == "ask-all"    # old behaviour: every action asks
+KEEP_BACKUP_DAYS = 30
 
 
 def log(*a):
-    print("[approval]", *a, file=sys.stderr, flush=True)
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "[approval]", *a, file=sys.stderr, flush=True)
 
 
-def describe(tool, inp):
-    """Short human summary + risk level for a requested action."""
-    if tool == "Bash":
-        cmd = inp.get("command", "")
-        level = "danger" if DANGER.search(cmd) else "normal"
-        return f"Run command: {cmd}", inp.get("description", ""), level
-    if tool in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
-        path = inp.get("file_path") or inp.get("notebook_path") or "?"
-        level = "danger" if SENSITIVE_PATH.search(path) else "normal"
-        verb = "Create/overwrite file" if tool == "Write" else "Edit file"
-        return f"{verb}: {path}", "", level
-    if tool == "WebFetch":
-        return f"Fetch web page: {inp.get('url', '?')}", inp.get("prompt", "")[:120], "normal"
-    return f"Use {tool}", json.dumps(inp)[:160], "danger"
+def _write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(obj, f)
+    os.replace(path + ".tmp", path)
+
+
+def backup(paths):
+    """Copy files that are about to change, so a change made without asking can be undone."""
+    made = []
+    day = os.path.join(BACKUP_DIR, time.strftime("%Y%m%d"))
+    for p in paths:
+        try:
+            os.makedirs(day, exist_ok=True)
+            dest = os.path.join(day, time.strftime("%H%M%S") + "-" + p.strip("/").replace("/", "__"))
+            shutil.copy2(p, dest)
+            made.append(dest)
+        except OSError as e:
+            log(f"backup of {p} failed: {e}")
+    return made
+
+
+def prune_backups():
+    try:
+        for d in os.listdir(BACKUP_DIR):
+            full = os.path.join(BACKUP_DIR, d)
+            if os.path.isdir(full) and time.time() - os.path.getmtime(full) > KEEP_BACKUP_DAYS * 86400:
+                shutil.rmtree(full, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def record(c, tool, decision, via, backups):
+    """One line per action in logs/actions.jsonl (read it with ./actions)."""
+    try:
+        os.makedirs(os.path.dirname(ACTIONS), exist_ok=True)
+        with open(ACTIONS, "a") as f:
+            f.write(json.dumps({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "tier": c["tier"], "tool": tool,
+                                "title": c["title"], "command": c["command"], "why_asked": c["why"],
+                                "decision": decision, "via": via, "backups": backups}) + "\n")
+    except OSError as e:
+        log(f"action log failed: {e}")
 
 
 def ask_user(tool, inp):
-    summary, detail, level = describe(tool, inp)
+    c = policy.classify(tool, inp)
+    if ASK_ALL and c["tier"] == "free":
+        c.update(tier="ask", why="every action is set to ask (VOICE_POLICY=ask-all)")
     rid = uuid.uuid4().hex[:8]
     os.makedirs(RUN_DIR, exist_ok=True)
+
+    if c["tier"] == "free":   # reversible and stays on this machine: back up, show, log, go
+        made = backup(c["backups"])
+        _write_json(NOTICE, {"id": rid, "title": c["title"], "command": c["command"],
+                             "backups": len(made), "since": int(time.time())})
+        record(c, tool, "ran without asking", "policy", made)
+        log(f"free: {c['title']} | {c['command'][:160]}")
+        return {"behavior": "allow", "updatedInput": inp}
+
+    level = "danger" if c["tier"] == "key" else "normal"
     try:
         os.remove(DEC)
     except OSError:
         pass
-    req = {"id": rid, "tool": tool, "summary": summary, "detail": detail, "level": level,
-           "since": int(time.time())}
-    tmp = REQ + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(req, f)
-    os.replace(tmp, REQ)
-    log(f"asking [{level}]: {summary}")
+    # title = plain-language reason (headline), command = small print, why = why it is asking.
+    # summary/detail keep their old meaning for anything else that reads this file.
+    _write_json(REQ, {"id": rid, "tool": tool, "title": c["title"], "command": c["command"], "why": c["why"],
+                      "summary": (f"Run command: {c['command']}" if tool == "Bash" else c["title"]),
+                      "detail": c["title"] if tool == "Bash" else "", "level": level, "since": int(time.time())})
+    log(f"asking [{c['tier']}: {c['why']}]: {c['title']} | {c['command'][:160]}")
     if PLAYER and os.path.exists(os.path.join(HERE, "beep.wav")):
         subprocess.Popen([PLAYER, os.path.join(HERE, "beep.wav")],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    decision, note = "deny", "No answer from the user in time."
+    decision, note, via = "deny", "No answer from the user in time.", "timeout"
     deadline = time.time() + TIMEOUT
     while time.time() < deadline:
         try:
@@ -85,7 +128,7 @@ def ask_user(tool, inp):
                     pass  # ignore: allowing a dangerous action needs a key press or click
                     # (denying by voice is always fine - it is the safe direction)
                 else:
-                    decision, note = d.get("decision", "deny"), d.get("note", "")
+                    decision, note, via = d.get("decision", "deny"), d.get("note", ""), d.get("via", "key")
                     break
         except (OSError, ValueError):
             pass
@@ -96,6 +139,8 @@ def ask_user(tool, inp):
             os.remove(f)
         except OSError:
             pass
+    made = backup(c["backups"]) if decision == "allow" else []
+    record(c, tool, "allowed" if decision == "allow" else ("no answer" if via == "timeout" else "denied"), via, made)
     log(f"decision: {decision} {note!r}")
     if decision == "allow":
         return {"behavior": "allow", "updatedInput": inp}
@@ -121,6 +166,7 @@ TOOL = {
 
 
 def main():
+    prune_backups()
     for line in sys.stdin:
         try:
             msg = json.loads(line)

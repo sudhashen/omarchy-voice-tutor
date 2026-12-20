@@ -36,3 +36,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:30
 - (no reason recorded)
   Files: policy.py 
+
+## 2026-12-20 15:31
+- (no reason recorded)
+  Files: approval_mcp.py tests/test_policy.py 
