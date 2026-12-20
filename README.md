@@ -69,6 +69,24 @@ If a machine with an NVIDIA card is reachable over SSH (here: `pop-os` on Tailsc
 - `voice-server.sh` (started by `start.sh`) picks workstation or laptop and switches if the link drops. One SSH connection carries everything; nothing listens on the network. The workstation stops its server and frees the card when the tutor stops or the laptop disappears.
 - `VOICE_SERVER=local ./start.sh` forces laptop-only. `voice-server.log` says which is in use and why; the server's log is `s2s.log` either way.
 
+## What runs without asking
+
+Decided 2026-12-20: asking for every command was friction without safety. The line is
+"can it be undone, and does it leave this machine?", not "does it need root". Rules: `policy.py`.
+
+| Tier | Examples | What happens |
+|---|---|---|
+| Runs freely | listing, editing files in your home, running programs, restarting your own services, `gio trash` | Runs at once. A card shows what and why for a few seconds. Files it changes are backed up first. |
+| Asks | `rm`, passwords/keys/tokens, `ssh`, sending data to a website, `git push`, discarding uncommitted work, installing software, suspend/reboot | Allow / Deny card; key, click or a spoken yes/no. |
+| Key press only | `sudo`, recursive delete, disk tools, piping a download into a shell | Allow / Deny by key or click; voice cannot allow. |
+
+- The card's headline is the reason in plain words; the exact command is the small print.
+- `./actions` lists everything the tutor did (`./actions asked` for what needed your OK, `./actions backups` for the undo copies).
+- Backups live in `~/.local/state/voice-tutor/backups/<date>/` for 30 days.
+- A tap on the mic stops a running job.
+- `VOICE_POLICY=ask-all ./start.sh` brings back "ask for everything".
+- Limits: rules match on the command text, so a script file can do things the rules cannot see; and backups cover files named in the command, not everything a program may touch.
+
 ## Logs and troubleshooting
 
 Every log line carries a date and time, and nothing is wiped on restart.

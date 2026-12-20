@@ -12,6 +12,7 @@ mkdir -p "$OUT/current" "$OUT/earlier-runs" "$OUT/workstation"
 
 cp -p shim.log talk.log run_talk.out s2s.log voice-server.log overlay.log toggle.log "$OUT/current/" 2>/dev/null
 tail -n 200 usage.jsonl > "$OUT/current/usage-last200.jsonl" 2>/dev/null
+tail -n 300 logs/actions.jsonl > "$OUT/current/actions-last300.jsonl" 2>/dev/null   # what the tutor did, and what it asked
 for d in $(ls -1d logs/*/ 2>/dev/null | grep -v '/bundle-' | sort | tail -n 5); do
   cp -rp "$d" "$OUT/earlier-runs/"
 done

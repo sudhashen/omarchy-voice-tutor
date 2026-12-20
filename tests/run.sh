@@ -18,3 +18,5 @@ XDG_RUNTIME_DIR="$T/run3" python3 test_states.py "$PWD/fake_client_pretool.sh" \
   ready,listening,transcribing,thinking,speaking,thinking,speaking,ready
 # the voice server speaks a sentence as soon as a paragraph break follows it
 ../.venv/bin/python test_flush.py
+# what runs freely, what asks, what needs a key press
+python3 test_policy.py

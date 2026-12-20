@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""What the tutor did on this computer, newest last (from logs/actions.jsonl).
+
+    ./actions            the last 30 actions
+    ./actions 100        the last 100
+    ./actions asked      only the ones that needed your OK
+    ./actions backups    where the automatic backups are, newest first
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOG = os.path.join(HERE, "logs", "actions.jsonl")
+BACKUPS = os.path.expanduser("~/.local/state/voice-tutor/backups")
+arg = sys.argv[1] if len(sys.argv) > 1 else "30"
+
+if arg == "backups":
+    for day in sorted(os.listdir(BACKUPS), reverse=True)[:10] if os.path.isdir(BACKUPS) else []:
+        for f in sorted(os.listdir(os.path.join(BACKUPS, day)), reverse=True):
+            print(f"{day} {f[:2]}:{f[2:4]}:{f[4:6]}  /{f[7:].replace('__', '/')}\n{'':19}copy: {os.path.join(BACKUPS, day, f)}")
+    sys.exit()
+try:
+    rows = [json.loads(l) for l in open(LOG) if l.strip()]
+except OSError:
+    sys.exit("no actions logged yet")
+if arg == "asked":
+    rows = [r for r in rows if r["tier"] != "free"]
+else:
+    rows = rows[-int(arg):] if arg.isdigit() else rows[-30:]
+MARK = {"ran without asking": "·", "allowed": "✓", "denied": "✕", "no answer": "?"}
+for r in rows:
+    print(f"{r['ts']}  {MARK.get(r['decision'], ' ')} {r['decision']:<18} {r['title']}")
+    if r["command"] and r["command"] != r["title"]:
+        print(f"{'':22}{r['command'][:150]}")
+    if r.get("why_asked"):
+        print(f"{'':22}asked because {r['why_asked']}" + (f" (answered by {r['via']})" if r["via"] not in ("policy", "timeout") else ""))
+    if r.get("backups"):
+        print(f"{'':22}backup: {r['backups'][0]}" + (f" (+{len(r['backups']) - 1} more)" if len(r["backups"]) > 1 else ""))
