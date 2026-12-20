@@ -77,3 +77,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:58
 - Changelog: filled in the reasons for six of my syncs today that went out before I had written the reason
   Files: docs/CHANGELOG.md docs/WHY-PENDING.txt 
+
+## 2026-12-20 16:01
+- Reasons are now enforced by the sync itself, for any assistant or person: a change with no reason is held (shown on the bar), an AGENTS.md / CLAUDE.md tells assistants to write the reason first, and after 10 minutes a model writes a reason marked "inferred" so the backup never stalls (user request 2026-12-20)
+  Files: docs/WHY-PENDING.txt 
