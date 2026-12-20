@@ -47,6 +47,11 @@ PanelWindow {
 
     // Model, context and plan usage (written by claude_shim.py), or {}.
     property var status: ({})
+    // The state pill and status line now live in the top bar (dhashen.voicetutor plugin).
+    // Set true to bring the always-on bottom pill back.
+    property bool showPill: false
+    // The window exists only while there is a card or notes to show.
+    visible: showPill || card.visible || pwCard.visible || notesBox.visible
     property string server: ""   // "workstation" or "laptop" (written by voice-server.sh)
     property real now: Date.now() / 1000
 

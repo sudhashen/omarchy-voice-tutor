@@ -19,3 +19,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:20
 - (no reason recorded)
   Files: overlay.qml 
+
+## 2026-12-20 15:21
+- Bottom overlay now shows only for approvals, password prompts and working notes; pill and status line moved to the top bar (showPill=true restores them)
+  Files: overlay.qml 
