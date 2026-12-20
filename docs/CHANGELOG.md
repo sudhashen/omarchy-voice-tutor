@@ -85,3 +85,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 16:03
 - Bar shows when a change is being held for lack of a reason; hold marker file now always exists so the bar can watch it; tutor's own expert helper told to use ./why first
   Files: README.md autosync.sh claude_shim.py voice_prompt.md AGENTS.md CLAUDE.md GEMINI.md why 
+
+## 2026-12-20 16:05
+- Bar widget copy with the needs-a-reason indicator; and the sync watcher missed changes made while a sync was running (it only listened between runs), so it now listens continuously
+  Files: autosync-watch.sh bar-plugin/dhashen.voicetutor/VoiceTutor.qml 

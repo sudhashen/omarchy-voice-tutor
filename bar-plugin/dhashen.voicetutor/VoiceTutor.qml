@@ -14,6 +14,10 @@ BarWidget {
   WatchedFile { id: stateFile;  path: root.runDir + "/state" }
   WatchedFile { id: serverFile; path: root.runDir + "/server" }
   WatchedFile { id: statusFile; path: root.runDir + "/status.json" }
+  // Written by tutor/autosync.sh: changes waiting because nobody said why they were made.
+  WatchedFile { id: holdFile; path: Quickshell.env("HOME") + "/.local/state/voice-tutor/sync-hold.json" }
+  readonly property var hold: { try { return JSON.parse(String(holdFile.text).trim() || "{}") } catch (e) { return {} } }
+  readonly property int held: hold.count || 0
 
   property real now: Date.now() / 1000
   // When the tutor restarts, its folder is deleted and made again, and a file watch does not
@@ -71,7 +75,8 @@ BarWidget {
   readonly property real apifyPct: 100 * (status.apify_usd || 0) / (status.apify_cap || 5)
   // The coloured pieces of the label, left to right.
   readonly property var parts: {
-    if (!alive) return [{ t: names.off, c: cQuiet }]
+    var need = held > 0 ? [{ t: held + (held === 1 ? " change needs" : " changes need") + " a reason", c: cWarn }] : []
+    if (!alive) return [{ t: names.off, c: cQuiet }].concat(need)
     var p = [{ t: names[tutorState] || tutorState, c: stateColor }]
     if (serverLabel) p.push({ t: serverLabel, c: server === "laptop" ? cWarn : cPlain })
     if (status.model) p.push({ t: status.model, c: cPlain })
@@ -80,7 +85,7 @@ BarWidget {
     if (status.week !== undefined) p.push({ t: "wk " + status.week + "%", c: urgency(status.week) })
     if (status.apify_usd !== undefined)
       p.push({ t: "apify $" + status.apify_usd.toFixed(2) + "/" + (status.apify_cap || 5), c: urgency(apifyPct) })
-    return p
+    return p.concat(need)
   }
 
   implicitWidth: vertical ? button.implicitWidth : row.implicitWidth + Style.space(4) + button.implicitWidth
@@ -125,6 +130,7 @@ BarWidget {
         + "\n5 hour usage " + (root.status.five || 0) + "%, resets in " + root.timeLeft(root.status.five_reset)
         + "\nWeek usage " + (root.status.week || 0) + "%, resets in " + root.timeLeft(root.status.week_reset)
         + (root.status.apify_usd !== undefined ? "\nApify this month $" + root.status.apify_usd.toFixed(2) + " of $" + (root.status.apify_cap || 5) : "")
+        + (root.held > 0 ? "\nNot yet on GitHub, no reason given: " + (root.hold.files || "") : "")
         + "\nClick to talk or send"
     onPressed: function(b) { root.bar.run(Quickshell.env("HOME") + "/claude/tutor/ptt toggle") }
   }
