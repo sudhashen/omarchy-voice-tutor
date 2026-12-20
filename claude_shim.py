@@ -532,6 +532,7 @@ def ask(text):
                               f"\"{heard[:200]}\". Treat the rest as NOT said. Learner says: )")
         if time.time() - t0 > 0:
             log(f"turn done in {time.time()-t0:.1f}s, {len(''.join(spoken))} chars")
+            refresh_apify()
 
 
 WORKING_FILE = os.path.join(RUN_DIR, "working")
@@ -543,11 +544,41 @@ NOTE_RE = re.compile(r"<note>.*?(</note>|$)", re.S)
 
 # Model, context and plan usage (5-hour / weekly limits), shown under the notes box.
 STATUS_FILE = os.path.join(RUN_DIR, "status.json")
+# stop.sh deletes the run folder, so a second copy outside it carries the last known figures
+# across restarts (2026-12-20: after a restart the bar showed no usage until the first turn).
+STATUS_KEEP = os.path.expanduser("~/.local/state/voice-tutor/status.json")
 status = {}
-try:
-    status = json.load(open(STATUS_FILE))  # keep the last known limits across restarts
-except (OSError, ValueError):
-    pass
+for _p in (STATUS_FILE, STATUS_KEEP):
+    try:
+        status = json.load(open(_p))
+        break
+    except (OSError, ValueError):
+        pass
+status.pop("ctx", None)  # a new Claude session starts with an empty context
+APIFY_TOKEN_FILE = os.path.expanduser("~/.config/apify/token")
+_apify_at = 0
+
+
+def refresh_apify(min_gap=600):
+    """Month-to-date Apify spend and cap (used by the research command), for the bar.
+    Called at start and after a turn, at most once per min_gap seconds; never blocks a turn."""
+    global _apify_at
+    if time.time() - _apify_at < min_gap or not os.path.exists(APIFY_TOKEN_FILE):
+        return
+    _apify_at = time.time()
+
+    def go():
+        try:
+            import urllib.request
+            req = urllib.request.Request("https://api.apify.com/v2/users/me/limits", headers={
+                "Authorization": "Bearer " + open(APIFY_TOKEN_FILE).read().strip()})
+            d = json.load(urllib.request.urlopen(req, timeout=15))["data"]
+            status["apify_usd"] = round(d["current"]["monthlyUsageUsd"], 2)
+            status["apify_cap"] = d["limits"]["maxMonthlyUsageUsd"]
+            update_status({})
+        except Exception as e:  # noqa: BLE001 - a missing figure must never hurt the tutor
+            log(f"apify usage not read: {type(e).__name__}")
+    threading.Thread(target=go, daemon=True).start()
 
 
 def _pretty_model(m):
@@ -584,10 +615,11 @@ def update_status(ev):
                 changed = True
     if changed or not ev:
         try:
-            tmp = STATUS_FILE + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(status, f)
-            os.replace(tmp, STATUS_FILE)
+            for path in (STATUS_FILE, STATUS_KEEP):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + ".tmp", "w") as f:
+                    json.dump(status, f)
+                os.replace(path + ".tmp", path)
         except OSError:
             pass
 
@@ -925,6 +957,9 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    status.setdefault("model", MODELS.get(MODEL, MODEL))
+    update_status({})   # show what is known straight away, before the first turn
+    refresh_apify(0)
     threading.Thread(target=_watch_desktop, daemon=True).start()
     log(f"over-mode {'ON' if OVER_MODE else 'OFF'}")
     start()
