@@ -39,8 +39,10 @@ PanelWindow {
     anchors.bottom: true
     margins.bottom: 28
     implicitWidth: Math.max(pill.width, card.visible ? card.width : 0, notesBox.visible ? notesBox.width : 0,
-                            statusBar.visible ? statusBar.width : 0, pwCard.visible ? pwCard.width : 0)
+                            statusBar.visible ? statusBar.width : 0, pwCard.visible ? pwCard.width : 0,
+                            noticeCard.visible ? noticeCard.width : 0)
     implicitHeight: pill.height + (card.visible ? card.height + 10 : 0)
+                    + (noticeCard.visible ? noticeCard.height + 10 : 0)
                     + (pwCard.visible ? pwCard.height + 10 : 0)
                     + (notesBox.visible ? notesBox.height + 10 : 0)
                     + (statusBar.visible ? statusBar.height + 8 : 0)
@@ -54,7 +56,7 @@ PanelWindow {
     // Bound to the data, NOT to card.visible etc: a child of a hidden window always reports
     // visible == false, so the window could never show itself again (2026-12-20: an approval
     // waited unseen and the tutor looked stuck on "thinking").
-    visible: showPill || approval !== null || askpass !== null
+    visible: showPill || approval !== null || askpass !== null || notice !== null
              || (notes.length > 0 && (tutorState === "thinking" || tutorState === "speaking"))
     property string server: ""   // "workstation" or "laptop" (written by voice-server.sh)
     property real now: Date.now() / 1000
@@ -96,6 +98,10 @@ PanelWindow {
 
     // Pending approval (written by approval_mcp.py), or null.
     property var approval: null
+    // An action that is running without asking (policy.py "free" tier): shown for a few
+    // seconds so you can see what is being done and why. Written by approval_mcp.py.
+    property var notice: null
+    readonly property int noticeSeconds: 7
     readonly property string approveScript: Quickshell.env("HOME") + "/claude/tutor/approve"
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -135,6 +141,13 @@ PanelWindow {
     FileView {
         id: approvalFile
         path: win.runDir + "/approval.json"
+        blockLoading: true
+        printErrors: false
+    }
+
+    FileView {
+        id: noticeFile
+        path: win.runDir + "/notice.json"
         blockLoading: true
         printErrors: false
     }
@@ -197,6 +210,13 @@ PanelWindow {
                 win.approval = null
             }
             win.now = Date.now() / 1000
+            noticeFile.reload()
+            try {
+                const n = JSON.parse((noticeFile.text() || "").trim() || "null")
+                win.notice = (n && win.now - n.since < win.noticeSeconds) ? n : null
+            } catch (e) {
+                win.notice = null
+            }
             askpassFile.reload()
             try {
                 const r = JSON.parse((askpassFile.text() || "").trim() || "null")
@@ -251,29 +271,32 @@ PanelWindow {
             spacing: 10
 
             Text {
-                text: card.danger ? "⚠  Approval needed (press a key or click)" : "Approval needed"
+                width: parent.width
+                text: (card.danger ? "⚠  Your OK is needed (press a key or click)" : "Your OK is needed")
+                      + (win.approval && win.approval.why ? " because " + win.approval.why : "")
                 color: card.danger ? "#f85149" : "#d29922"
                 font.pixelSize: 14
                 font.bold: true
+                wrapMode: Text.Wrap
             }
-            Text {
+            Text {   // what and why, in plain words
                 width: parent.width
-                text: win.approval ? win.approval.summary : ""
+                text: win.approval ? (win.approval.title || win.approval.summary || "") : ""
                 color: "#e6edf3"
-                font.family: "monospace"
-                font.pixelSize: 14
-                wrapMode: Text.WrapAnywhere
-                maximumLineCount: 6
+                font.pixelSize: 16
+                wrapMode: Text.Wrap
+                maximumLineCount: 4
                 elide: Text.ElideRight
             }
-            Text {
+            Text {   // the exact command or file, small print
                 width: parent.width
-                visible: !!win.approval && !!win.approval.detail
-                text: win.approval ? win.approval.detail : ""
+                visible: !!win.approval && !!win.approval.command
+                text: win.approval ? (win.approval.command || "") : ""
                 color: "#9ba3ad"
+                font.family: "monospace"
                 font.pixelSize: 12
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 5
                 elide: Text.ElideRight
             }
             Row {
@@ -301,6 +324,55 @@ PanelWindow {
                     color: "#9ba3ad"
                     font.pixelSize: 12
                 }
+            }
+        }
+    }
+
+    // "Doing this now": an action that runs without asking. No buttons; it fades by itself.
+    Rectangle {
+        id: noticeCard
+        visible: win.notice !== null && win.approval === null && win.askpass === null
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: notesBox.visible ? notesBox.top : statusBar.visible ? statusBar.top : pill.top
+        anchors.bottomMargin: 10
+        width: 620
+        height: noticeCol.implicitHeight + 24
+        radius: 12
+        color: "#f2161b22"
+        border.color: "#388bfd"
+        border.width: 1
+
+        Column {
+            id: noticeCol
+            anchors.centerIn: parent
+            width: noticeCard.width - 32
+            spacing: 5
+
+            Text {
+                text: "Doing this now" + (win.notice && win.notice.backups > 0 ? "  ·  backup kept" : "")
+                color: "#58a6ff"
+                font.pixelSize: 12
+                font.bold: true
+            }
+            Text {
+                width: parent.width
+                text: win.notice ? (win.notice.title || "") : ""
+                color: "#e6edf3"
+                font.pixelSize: 15
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+            Text {
+                width: parent.width
+                visible: !!win.notice && !!win.notice.command && win.notice.command !== win.notice.title
+                text: win.notice ? (win.notice.command || "") : ""
+                color: "#9ba3ad"
+                font.family: "monospace"
+                font.pixelSize: 11
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 3
+                elide: Text.ElideRight
             }
         }
     }
