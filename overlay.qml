@@ -135,6 +135,13 @@ PanelWindow {
     }
 
     FileView {
+        id: serverFile
+        path: win.runDir + "/server"
+        blockLoading: true
+        printErrors: false
+    }
+
+    FileView {
         id: statusFile
         path: win.runDir + "/status.json"
         blockLoading: true
