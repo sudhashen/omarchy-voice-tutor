@@ -77,6 +77,9 @@ Decided 2026-12-20. This holds for any assistant or person, because the sync enf
 - `autosync.sh` will not publish a change that has no reason. It holds it, and the top bar shows "N changes need a reason".
 - After 10 minutes with no reason, a model reads the change and writes one, marked "(inferred)", so the GitHub backup never stalls. An inferred reason describes what changed and guesses why.
 - Reasons become the commit message and a dated entry in `docs/CHANGELOG.md`.
+- While the tutor is running, every publish first shows a card with the reason. It publishes by itself after 15 seconds; **Publish now**, **Add to the reason** (type, Enter) and **Hold** are on the card. With no reason the card waits for you to type one. The same from a terminal: `./sync-answer ok | hold | add "text"`.
+- A publish happens 2 minutes after the last change, so one job is one card.
+- When the tutor is not running there is no card: changes with a reason publish directly, changes without one are held as above.
 
 ## What runs without asking
 

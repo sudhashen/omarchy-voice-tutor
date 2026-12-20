@@ -98,3 +98,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 - On-screen card for every publish to GitHub: shows the reason with a 15 s countdown and Publish now / Add to the reason / Hold buttons; asks for a reason when none was given
 - (added by the user) Tested live by Claude through the same path the card buttons use
   Files: overlay.qml 
+
+## 2026-12-20 16:16
+- Document the publish card in README and AGENTS.md, and restart the watcher so the 2-minute quiet period applies
+  Files: AGENTS.md README.md 
