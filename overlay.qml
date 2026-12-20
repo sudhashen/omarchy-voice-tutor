@@ -47,6 +47,7 @@ PanelWindow {
 
     // Model, context and plan usage (written by claude_shim.py), or {}.
     property var status: ({})
+    property string server: ""   // "workstation" or "laptop" (written by voice-server.sh)
     property real now: Date.now() / 1000
 
     function fmtTokens(n) {
@@ -64,6 +65,8 @@ PanelWindow {
     readonly property string statusText: {
         const st = win.status, parts = []
         const dim = t => "<font color='#7d8590'>" + t + "</font>"
+        if (win.server === "workstation") parts.push("<font color='#3fb950'>speech: workstation GPU</font>")
+        else if (win.server === "laptop") parts.push("<font color='#d29922'>speech: laptop</font>")
         if (st.model) parts.push(st.model)
         if (st.ctx) {
             const size = st.ctx_size || 200000
@@ -194,6 +197,8 @@ PanelWindow {
             } catch (e) {
                 win.askpass = null
             }
+            serverFile.reload()
+            win.server = (serverFile.text() || "").trim()
             statusFile.reload()
             try {
                 win.status = JSON.parse((statusFile.text() || "").trim() || "{}")
