@@ -11,6 +11,10 @@
 #     "N changes need a reason", and this script is called again after HOLD_SECS.
 #   - Still no reason by then: a model reads the change and writes one, marked "(inferred)",
 #     so the GitHub backup never stalls. An inferred reason says what changed and guesses why.
+#   - While the tutor's overlay is running, every publish first shows a CARD with the reason
+#     (overlay.qml reads sync-review.json; its buttons run ./sync-answer):
+#       reason given  -> publishes by itself after REVIEW_SECS; the user can Add to it or Hold it
+#       no reason     -> the card waits for the user to type one, up to HOLD_SECS, then infers
 set -u
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 
@@ -19,7 +23,64 @@ CHANGELOG=docs/CHANGELOG.md
 HOLD_SECS=${AUTOSYNC_HOLD_SECS:-600}
 STATE=${AUTOSYNC_STATE_DIR:-$HOME/.local/state/voice-tutor}
 HOLD=$STATE/sync-hold.json          # read by the bar widget; outside the repo so it is not watched
+REVIEW_SECS=${AUTOSYNC_REVIEW_SECS:-15}
+REVIEW=$STATE/sync-review.json
+DECISION=$STATE/sync-review.decision
 mkdir -p "$STATE"
+
+overlay_up() { [ -z "${AUTOSYNC_NO_REVIEW:-}" ] && { [ -n "${AUTOSYNC_FAKE_OVERLAY:-}" ] || pgrep -f 'qs -p .*tutor/overlay\.qml' >/dev/null; }; }
+
+put_review() {   # mode deadline held
+  RV_ID=$rid RV_MODE=$1 RV_DEADLINE=$2 RV_HELD=$3 RV_WHY=$why RV_FILES=$files RV_N=$nfiles python3 -I -c '
+import json, os
+e = os.environ
+json.dump({"id": e["RV_ID"], "mode": e["RV_MODE"], "deadline": int(e["RV_DEADLINE"]), "held": e["RV_HELD"] == "1",
+           "why": e["RV_WHY"], "files": " ".join(e["RV_FILES"].split()), "count": int(e["RV_N"])},
+          open(e["RV_OUT"] + ".tmp", "w"))
+os.replace(e["RV_OUT"] + ".tmp", e["RV_OUT"])' 
+}
+
+review() {   # show the card; 0 = publish with $why, 1 = do not publish now
+  local rid mode held=0 deadline act text
+  rid=$(date +%s%N); export RV_OUT=$REVIEW
+  rm -f "$DECISION"
+  if [ -n "$why" ]; then mode=review; deadline=$(( $(date +%s) + REVIEW_SECS ))
+  else mode=need; deadline=$(( $(date +%s) + HOLD_SECS ))
+       printf '{"since": %s, "count": %s, "files": ""}\n' "$(date +%s)" "$nfiles" > "$HOLD"; fi
+  put_review $mode $deadline $held
+  while :; do
+    if ! overlay_up; then   # nobody to show it to any more
+      rm -f "$REVIEW"
+      [ $mode = review ] && [ $held = 0 ] && return 0
+      return 1
+    fi
+    if [ -s "$DECISION" ]; then
+      act=$(RV_ID=$rid python3 -I -c 'import json,os,sys
+d=json.load(open(sys.argv[1]))
+print(d["action"] if d.get("id")==os.environ["RV_ID"] else "")' "$DECISION" 2>/dev/null)
+      text=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("text",""))' "$DECISION" 2>/dev/null)
+      rm -f "$DECISION"
+      case "$act" in
+        ok)   [ -n "$why" ] && break ;;
+        hold) held=1; put_review $mode 0 1 ;;
+        add)  if [ -n "$why" ]; then why=$(printf '%s\n(added by the user) %s' "$why" "$text"); else why="(given by the user) $text"; fi
+              break ;;
+      esac
+    fi
+    if [ $mode = need ] && [ -s "$PENDING" ] && grep -q '[^[:space:]]' "$PENDING"; then   # a reason arrived late
+      why=$(grep -v '^[[:space:]]*$' "$PENDING"); mode=review
+      [ $held = 1 ] && deadline=0 || deadline=$(( $(date +%s) + REVIEW_SECS ))
+      put_review $mode $deadline $held
+    fi
+    if [ $held = 0 ] && [ "$(date +%s)" -ge "$deadline" ]; then
+      [ $mode = need ] && why=$(infer_why)
+      break
+    fi
+    sleep 0.3
+  done
+  rm -f "$REVIEW"
+  return 0
+}
 
 infer_why() {   # one line from a model; falls back to a plain file list
   local out=""
@@ -47,7 +108,10 @@ elif [ -n "$changes" ]; then
   [ -n "$files" ] || files=$(echo "$changes" | sed 's/^...//' | head -12)   # only docs changed
   nfiles=$(echo "$files" | grep -c .)
 
-  if [ -z "$why" ] && [ -n "$real" ]; then
+  if [ -n "$real" ] && overlay_up; then
+    review || { echo "autosync: not published (held, and the card is gone)" >&2
+                printf '{"since": %s, "count": %s, "files": "held by you"}\n' "$(date +%s)" "$nfiles" > "$HOLD"; exit 0; }
+  elif [ -z "$why" ] && [ -n "$real" ]; then
     now=$(date +%s)
     since=$(sed -n 's/.*"since": *\([0-9]*\).*/\1/p' "$HOLD" 2>/dev/null)
     if [ -z "$since" ]; then

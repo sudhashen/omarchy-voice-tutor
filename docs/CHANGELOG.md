@@ -89,3 +89,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 16:05
 - Bar widget copy with the needs-a-reason indicator; and the sync watcher missed changes made while a sync was running (it only listened between runs), so it now listens continuously
   Files: autosync-watch.sh bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
+
+## 2026-12-20 16:15
+- Every sync now shows a card with the reason before publishing (user request 2026-12-20): it publishes by itself after 15 s, the user can add to the reason or hold it, and it waits for the user when no reason was given; quiet period before a sync raised to 2 minutes so one job is one card
+  Files: autosync-watch.sh autosync.sh sync-answer 

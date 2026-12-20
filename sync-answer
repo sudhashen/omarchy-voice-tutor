@@ -1,0 +1,25 @@
+#!/usr/bin/env -S python3 -I
+"""Answer the "publishing to GitHub" card (used by the overlay's buttons; works by hand too).
+
+    ./sync-answer ok              publish now
+    ./sync-answer hold            do not publish until I say so (also stops the countdown)
+    ./sync-answer add "more why"  add this to the reason (or give the reason, if none), then publish
+"""
+import json
+import os
+import sys
+
+STATE = os.environ.get("AUTOSYNC_STATE_DIR") or os.path.expanduser("~/.local/state/voice-tutor")
+if len(sys.argv) < 2 or sys.argv[1] not in ("ok", "hold", "add"):
+    sys.exit(__doc__)
+try:
+    rid = json.load(open(os.path.join(STATE, "sync-review.json")))["id"]
+except (OSError, ValueError, KeyError):
+    sys.exit("nothing is waiting to be published")
+text = " ".join(" ".join(sys.argv[2:]).split())[:600]
+if sys.argv[1] == "add" and not text:
+    sys.exit("add needs some text")
+path = os.path.join(STATE, "sync-review.decision")
+with open(path + ".tmp", "w") as f:
+    json.dump({"id": rid, "action": sys.argv[1], "text": text}, f)
+os.replace(path + ".tmp", path)
