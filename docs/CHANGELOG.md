@@ -32,3 +32,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 - Record the reason for the overlay visibility fix in the changelog
 - The 15:24 sync had no reason; the approval card could not appear because the window visibility depended on its own hidden cards.
   Files: docs/CHANGELOG.md docs/WHY-PENDING.txt 
+
+## 2026-12-20 15:30
+- (no reason recorded)
+  Files: policy.py 
