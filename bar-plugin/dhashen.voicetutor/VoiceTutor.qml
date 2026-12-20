@@ -36,15 +36,28 @@ BarWidget {
   readonly property var names: ({ loading: "Starting", ready: "Ready", listening: "Listening",
     transcribing: "Transcribing", thinking: "Thinking", speaking: "Speaking",
     nothing: "Heard nothing", off: "Tutor off" })
+  // Colours carry meaning here (which state, how urgent), so they are fixed and do not
+  // follow the theme: some themes make "red" and "yellow" shades of green.
+  readonly property bool lightBar: { var c = Commons.Color.bar.background; return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) > 0.6 }
+  readonly property color cGood:  lightBar ? "#1a7f37" : "#3fb950"
+  readonly property color cWarn:  lightBar ? "#9a6700" : "#e3b341"
+  readonly property color cBad:   lightBar ? "#cf222e" : "#ff6b61"
+  readonly property color cBlue:  lightBar ? "#0969da" : "#58a6ff"
+  readonly property color cPurple: lightBar ? "#8250df" : "#bc8cff"
+  readonly property color cQuiet: lightBar ? "#57606a" : "#8b949e"
+  readonly property color cPlain: Commons.Color.bar.text
   readonly property color stateColor: {
     switch (tutorState) {
-      case "listening": return Commons.Color.urgent
-      case "transcribing": case "thinking": case "nothing": return Commons.Color.warning
-      case "speaking": return Commons.Color.accent
-      case "off": case "loading": return Commons.Color.muted
-      default: return Commons.Color.bar.text
+      case "ready": return cGood
+      case "listening": return cBad
+      case "transcribing": case "nothing": return cWarn
+      case "thinking": return cBlue
+      case "speaking": return cPurple
+      default: return cQuiet
     }
   }
+  // Usage: green below 60%, amber from 60%, red from 85%.
+  function urgency(p) { return p >= 85 ? cBad : p >= 60 ? cWarn : cGood }
 
   function pct(n, d) { return Math.round((n || 0) * 100 / (d || 1)) }
   function timeLeft(epoch) {
@@ -54,32 +67,57 @@ BarWidget {
   }
 
   readonly property string serverLabel: server === "workstation" ? "GPU" : server === "laptop" ? "Laptop" : ""
-  readonly property string usage: {
-    if (!alive) return ""
-    var p = []
-    p.push("ctx " + pct(status.ctx, status.ctx_size || 200000) + "%")
-    if (status.five !== undefined) p.push("5h " + status.five + "%")
-    if (status.week !== undefined) p.push("wk " + status.week + "%")
-    if (status.apify_usd !== undefined) p.push("apify $" + status.apify_usd.toFixed(2) + "/" + (status.apify_cap || 5))
-    return p.join(" ")
+  readonly property int ctxPct: pct(status.ctx, status.ctx_size || 200000)
+  readonly property real apifyPct: 100 * (status.apify_usd || 0) / (status.apify_cap || 5)
+  // The coloured pieces of the label, left to right.
+  readonly property var parts: {
+    if (!alive) return [{ t: names.off, c: cQuiet }]
+    var p = [{ t: names[tutorState] || tutorState, c: stateColor }]
+    if (serverLabel) p.push({ t: serverLabel, c: server === "laptop" ? cWarn : cPlain })
+    if (status.model) p.push({ t: status.model, c: cPlain })
+    p.push({ t: "ctx " + ctxPct + "%", c: urgency(ctxPct) })
+    if (status.five !== undefined) p.push({ t: "5h " + status.five + "%", c: urgency(status.five) })
+    if (status.week !== undefined) p.push({ t: "wk " + status.week + "%", c: urgency(status.week) })
+    if (status.apify_usd !== undefined)
+      p.push({ t: "apify $" + status.apify_usd.toFixed(2) + "/" + (status.apify_cap || 5), c: urgency(apifyPct) })
+    return p
   }
-  readonly property string label: !alive ? names.off
-    : [names[tutorState] || tutorState, serverLabel, status.model || "", usage].filter(function(s) { return s }).join(" · ")
 
-  implicitWidth: button.implicitWidth
+  implicitWidth: vertical ? button.implicitWidth : row.implicitWidth + Style.space(4) + button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  TextMetrics { id: metrics; font.family: button.fontFamily; font.pixelSize: button.fontSize; text: root.label }
+  Row {
+    id: row
+    visible: !root.vertical
+    anchors.verticalCenter: parent.verticalCenter
+    spacing: Style.space(10)
+    Repeater {
+      model: root.parts
+      Text {
+        required property var modelData
+        textFormat: Text.PlainText
+        text: modelData.t
+        color: modelData.c
+        font.family: button.fontFamily
+        font.pixelSize: button.fontSize
+        renderType: Text.NativeRendering
+      }
+    }
+  }
+  MouseArea {   // the words are clickable too
+    anchors.fill: row
+    onClicked: root.bar.run(Quickshell.env("HOME") + "/claude/tutor/ptt toggle")
+  }
 
   BarIconButton {
     id: button
-    anchors.fill: parent
+    anchors.right: parent.right
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
     bar: root.bar
     text: "󰔊"
-    labelText: root.label
-    fixedWidth: vertical ? -1 : slotSize + metrics.advanceWidth + Style.space(4) + 6
-    foreground: root.server === "laptop" && root.alive ? Commons.Color.warning : root.stateColor
-    active: root.tutorState === "listening" || root.tutorState === "speaking"
+    foreground: root.stateColor
+    useActiveColor: false
     tooltipText: !root.alive ? "Voice tutor is not running"
       : "Speech runs on the " + (root.server === "workstation" ? "workstation GPU" : root.server === "laptop" ? "laptop (fallback)" : "unknown server")
         + "\nModel: " + (root.status.model || "?")

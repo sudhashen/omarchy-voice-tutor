@@ -69,3 +69,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-20 15:50
 - (no reason recorded)
   Files: bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
+
+## 2026-12-20 15:56
+- Bar: removed the second mic indicator from the centre (the one by the system icons stays). Tutor widget now colours each piece: state (ready green, listening red, transcribing amber, thinking blue, speaking purple) and context / 5-hour / week / Apify by urgency (green under 60%, amber from 60%, red from 85%). Fixed colours, because the current theme defines red and yellow as greens.
+  Files: bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
