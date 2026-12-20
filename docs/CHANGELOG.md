@@ -34,15 +34,15 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
   Files: docs/CHANGELOG.md docs/WHY-PENDING.txt 
 
 ## 2026-12-20 15:30
-- (no reason recorded)
+- New rules file that sorts each action into runs freely / asks / key press only (first part of the approval change the user approved on 2026-12-20) (reason added afterwards: the sync ran before the reason was written)
   Files: policy.py 
 
 ## 2026-12-20 15:31
-- (no reason recorded)
+- Approval server now applies those rules: free actions run with a backup, a notice and a log line; tests for the rules (reason added afterwards: the sync ran before the reason was written)
   Files: approval_mcp.py tests/test_policy.py 
 
 ## 2026-12-20 15:32
-- (no reason recorded)
+- Approval card leads with the plain-language reason; new "Doing this now" card for actions that run without asking (reason added afterwards: the sync ran before the reason was written)
   Files: overlay.qml 
 
 ## 2026-12-20 15:33
@@ -51,11 +51,11 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
   Files: README.md claude_shim.py collect-logs.sh tests/run.sh voice_prompt.md actions 
 
 ## 2026-12-20 15:34
-- (no reason recorded)
+- Live test for the approval rules (a harmless command must run without asking, an rm must ask); second sync corrected the test itself (reason added afterwards: the sync ran before the reason was written)
   Files: tests/test_policy_live.sh 
 
 ## 2026-12-20 15:35
-- (no reason recorded)
+- Live test for the approval rules (a harmless command must run without asking, an rm must ask); second sync corrected the test itself (reason added afterwards: the sync ran before the reason was written)
   Files: tests/test_policy_live.sh 
 
 ## 2026-12-20 15:44
@@ -67,9 +67,13 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
   Files: claude_shim.py 
 
 ## 2026-12-20 15:50
-- (no reason recorded)
+- Bar widget: always show context, and add Apify spend (repo copy of the plugin) (reason added afterwards: the sync ran before the reason was written)
   Files: bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
 
 ## 2026-12-20 15:56
 - Bar: removed the second mic indicator from the centre (the one by the system icons stays). Tutor widget now colours each piece: state (ready green, listening red, transcribing amber, thinking blue, speaking purple) and context / 5-hour / week / Apify by urgency (green under 60%, amber from 60%, red from 85%). Fixed colours, because the current theme defines red and yellow as greens.
   Files: bar-plugin/dhashen.voicetutor/VoiceTutor.qml 
+
+## 2026-12-20 15:58
+- Changelog: filled in the reasons for six of my syncs today that went out before I had written the reason
+  Files: docs/CHANGELOG.md docs/WHY-PENDING.txt 
