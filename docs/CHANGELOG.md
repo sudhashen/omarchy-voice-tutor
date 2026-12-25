@@ -116,3 +116,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-25 10:27
 - Pause Spotify while the user talks to the tutor and resume it when the tutor is done, as the user asked
   Files: run_talk.py 
+
+## 2026-12-25 10:42
+- Tell the tutor it can skip Reddit when the user says so by voice (research --web), because a spoken question went to a Reddit brief that was not needed
+  Files: voice_prompt.md 
