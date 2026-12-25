@@ -120,3 +120,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 ## 2026-12-25 10:42
 - Tell the tutor it can skip Reddit when the user says so by voice (research --web), because a spoken question went to a Reddit brief that was not needed
   Files: voice_prompt.md 
+
+## 2026-12-25 10:53
+- Tutor research now always goes on the portal with --auto: it runs at once unless a guess about the user matters, then the tutor asks by voice; Reddit only on the user's word (user asked for every query to be recorded without always stopping)
+  Files: voice_prompt.md 
