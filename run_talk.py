@@ -82,6 +82,30 @@ def tlog(text):
             pass
 
 
+# Music: pause Spotify while the user talks to the tutor and resume it when the
+# tutor is ready again. Only resumes if WE paused it, so it never starts music.
+music_paused = [False]
+
+def _spotify(cmd):
+    try:
+        return subprocess.run(["playerctl", "-p", "spotify", cmd], capture_output=True,
+                              text=True, timeout=3).stdout.strip()
+    except Exception:
+        return ""
+
+def music_pause():
+    if not music_paused[0] and _spotify("status") == "Playing":
+        _spotify("pause")
+        music_paused[0] = True
+        tlog("MUSIC: paused Spotify")
+
+def music_resume():
+    if music_paused[0]:
+        music_paused[0] = False
+        _spotify("play")
+        tlog("MUSIC: resumed Spotify")
+
+
 def write_state(new=None):
     """Update the overlay's state file. Called from the main loop and the heartbeat
     thread, so writes are serialised; a failed write must never stop the tutor."""
@@ -92,6 +116,10 @@ def write_state(new=None):
             tlog(f"STATE: {state[0]} -> {new}")
             state[0] = new
             state_since[0] = time.time()
+            if new == "listening":
+                threading.Thread(target=music_pause, daemon=True).start()
+            elif new in ("ready", "nothing"):
+                threading.Thread(target=music_resume, daemon=True).start()
         try:
             os.makedirs(RUN_DIR, exist_ok=True)
             tmp = f"{STATE_FILE}.{threading.get_ident()}.tmp"
@@ -168,6 +196,7 @@ def nothing_heard():
 
 
 def cleanup():
+    music_resume()
     for f in (STATE_FILE, MIC_FILE):
         try:
             os.remove(f)

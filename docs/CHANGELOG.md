@@ -112,3 +112,7 @@ Every change with the reason behind it, newest last. See HISTORY.md for the stor
 - User wanted audible confirmation when the microphone opens (Right Ctrl tap) and when speech is sent, so added two short soft ticks; the your-turn chirp is unchanged.
 - Changes were never published because the tutor's own log files kept resetting the two-minute quiet timer; the watcher now ignores the logs folder.
   Files: .gitignore README.md approval_mcp.py autosync-watch.sh run_talk.py make_ticks.py tick_open.wav tick_send.wav 
+
+## 2026-12-25 10:27
+- Pause Spotify while the user talks to the tutor and resume it when the tutor is done, as the user asked
+  Files: run_talk.py 
